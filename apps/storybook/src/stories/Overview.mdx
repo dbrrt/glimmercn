@@ -1,0 +1,51 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Overview/Getting Started" />
+
+# glimmercn
+
+**Zero-bloat, strict-TypeScript TSX replacement for D3.js & Recharts — engineered from first principles for both humans and AI agents.**
+
+---
+
+## Architecture Packages
+
+| Package | Role |
+|---|---|
+| `@glimmercn/primitives` | Pure TypeScript math & geometry engine (13 scales, 10 curves, OKLCH & CVD-safe color spaces, Wilkinson ticks, LTTB downsampling, 2D spatial index, squarified treemap/partition/tree/pack, cycle-safe Sankey & Chord layouts). |
+| `@glimmercn/react` | 24 composable TSX chart components (`<LineChart>`, `<AreaChart>`, `<BarChart>`, `<DonutChart>`, `<CandlestickChart>`, `<HeatmapChart>`, `<SankeyChart>`, `<DashboardGrid>`, `<StreamingChart>`, …) + 1:1 `<Chart spec={...} />`. |
+| `@glimmercn/digest` | Token-bounded `< 1.5 KB` semantic `ChartDigest` telemetry, Levenshtein self-healing `DiagnosticIssue` suggestions + RFC 6902 auto-fix patches, `specToTsx()`, and `profileDataset()` chart recommender. |
+| `@glimmercn/cli` | Zero-browser SSR SVG + 2×4 Unicode Braille terminal chart previewer (`glimmer preview`) & JSON-RPC 2.0 MCP server (`glimmer mcp`). |
+
+---
+
+## Dual Idiomatic TSX & JSON Spec Parity
+
+Every chart can be authored either as composable TSX or as a JSON-serializable `ChartSpec` with identical geometry, accessibility, and `ChartDigest` output:
+
+```tsx
+import { LineChart, XAxis, YAxis, Grid, LineSeries, Tooltip, Legend, ReferenceLine } from "@glimmercn/react";
+
+export function RevenueChart({ data }) {
+  return (
+    <LineChart data={data} title="Monthly Revenue vs Cost" height={340}>
+      <Grid />
+      <XAxis field="month" />
+      <YAxis unit="USD" format="currency-compact" />
+      <LineSeries field="revenue" label="Revenue" curve="monotoneX" showDots />
+      <LineSeries field="cost" label="Operating Cost" curve="monotoneX" strokeDasharray="5 4" />
+      <ReferenceLine y={125000} label="Break-even" />
+      <Tooltip />
+      <Legend />
+    </LineChart>
+  );
+}
+```
+
+---
+
+## Interactive Toolbar Controls
+
+- **Theme Toolbar (`paintbrush`)**: Switch live between `Light (OKLCH)`, `Dark (OKLCH)`, `High Contrast (WCAG AAA)`, and `CVD-Safe (Okabe-Ito / Paul Tol)` across every story.
+- **AI Digest Toolbar (`cpu`)**: Toggle **Show AI ChartDigest X-Ray** to inspect the live `<script type="application/glimmer+json" data-glimmer-digest>` telemetry emitted into the DOM by every chart.
+- **Keyboard Navigation**: Click or `Tab` to focus any chart and press `←` / `→` (step across data points), `↑` / `↓` (cycle series), `Home` / `End`, `Enter` (pin tooltip), or `Escape`.

@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist"
+  },
+  "references": [
+    { "path": "../primitives" },
+    { "path": "../digest" },
+    { "path": "../react" }
+  ],
+  "include": ["src/**/*", "tests/**/*"]
+}

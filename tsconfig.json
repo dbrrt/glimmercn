@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/primitives" },
+    { "path": "./packages/digest" },
+    { "path": "./packages/react" },
+    { "path": "./packages/cli" },
+    { "path": "./apps/preview" },
+    { "path": "./apps/storybook" }
+  ]
+}

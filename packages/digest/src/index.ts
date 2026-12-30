@@ -1,0 +1,1468 @@
+import {
+  contrastRatio,
+  downsampleLttb,
+  formatValue,
+  hierarchy,
+  isFiniteNumber,
+  summarizeSeries,
+  type CurveType,
+  type SankeyInput,
+  type StackOffsetMode,
+  type TrendDirection,
+  type ValueFormatPreset
+} from "@glimmercn/primitives";
+
+export type ChartKind =
+  | "cartesian"
+  | "pie"
+  | "donut"
+  | "radar"
+  | "radialBar"
+  | "treemap"
+  | "sunburst"
+  | "sankey"
+  | "funnel"
+  | "heatmap"
+  | "sparkline"
+  | "bullet"
+  | "histogram"
+  | "boxplot"
+  | "candlestick"
+  | "waterfall";
+
+export type MarkType =
+  | "line"
+  | "area"
+  | "bar"
+  | "scatter"
+  | "pie"
+  | "radar"
+  | "radialBar"
+  | "candlestick"
+  | "heatmap"
+  | "treemap"
+  | "sunburst"
+  | "sankey"
+  | "funnel"
+  | "histogram"
+  | "boxplot"
+  | "waterfall"
+  | "sparkline"
+  | "bullet";
+
+export type ScaleKind =
+  | "linear"
+  | "pow"
+  | "sqrt"
+  | "log"
+  | "symlog"
+  | "time"
+  | "utc"
+  | "band"
+  | "point";
+
+export interface HierarchyDatum {
+  readonly name: string;
+  readonly value?: number;
+  readonly color?: string;
+  readonly children?: readonly HierarchyDatum[];
+}
+
+export interface AxisEncoding<TDatum = Record<string, unknown>> {
+  readonly id?: "left" | "right";
+  readonly field?: (keyof TDatum & string) | string;
+  readonly label?: string;
+  readonly unit?: string;
+  readonly format?: ValueFormatPreset;
+  readonly scale?: ScaleKind;
+  readonly domain?: readonly [number | string, number | string];
+  readonly orientation?: "left" | "right" | "bottom" | "top";
+  readonly tickCount?: number;
+  readonly nice?: boolean;
+  readonly hide?: boolean;
+}
+
+export type AccessorFn<TDatum, TOut> = (datum: TDatum, index: number) => TOut;
+
+export interface SeriesEncoding<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly mark: MarkType;
+  readonly key: (keyof TDatum & string) | string | AccessorFn<TDatum, number | null>;
+  readonly y0Key?: string;
+  readonly openKey?: string;
+  readonly highKey?: string;
+  readonly lowKey?: string;
+  readonly closeKey?: string;
+  readonly categoryKey?: string;
+  readonly yField?: string;
+  readonly label?: string;
+  readonly unit?: string;
+  readonly format?: ValueFormatPreset;
+  readonly color?: string;
+  readonly curve?: CurveType;
+  readonly stackId?: string;
+  readonly stackOffset?: StackOffsetMode;
+  readonly connectNulls?: boolean;
+  readonly downsample?: "auto" | "lttb" | false;
+  readonly yAxisId?: "left" | "right";
+  readonly strokeDasharray?: string;
+  readonly strokeWidth?: number;
+  readonly fillOpacity?: number;
+  readonly showDots?: boolean;
+  readonly radius?: number;
+  readonly bins?: number;
+}
+
+export interface AnnotationSpec {
+  readonly kind: "line" | "area" | "dot";
+  readonly x?: string | number;
+  readonly x0?: string | number;
+  readonly x1?: string | number;
+  readonly y?: number;
+  readonly y0?: number;
+  readonly y1?: number;
+  readonly label?: string;
+  readonly color?: string;
+}
+
+export interface DigestOptions {
+  readonly maxLandmarks?: number;
+  readonly maxOutliers?: number;
+}
+
+export interface ChartSpec<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly kind: ChartKind;
+  readonly title?: string;
+  readonly description?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly layout?: "vertical" | "horizontal";
+  readonly data: readonly TDatum[];
+  readonly hierarchyRoot?: HierarchyDatum;
+  readonly sankey?: SankeyInput;
+  readonly target?: number;
+  readonly ranges?: readonly number[];
+  readonly centerLabel?: string;
+  readonly centerValue?: string;
+  readonly x?: AxisEncoding<TDatum>;
+  readonly y?: AxisEncoding<TDatum> | readonly AxisEncoding<TDatum>[];
+  readonly series: readonly SeriesEncoding<TDatum>[];
+  readonly annotations?: readonly AnnotationSpec[];
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly grid?: boolean;
+  readonly legend?: boolean;
+  readonly tooltip?: boolean;
+  readonly digest?: boolean | DigestOptions;
+  readonly animate?: boolean;
+}
+
+export type DiagnosticCode =
+  | "GLIMMER_EMPTY_DATA"
+  | "GLIMMER_SINGLE_DATUM"
+  | "GLIMMER_MISSING_FIELD_KEY"
+  | "GLIMMER_NON_FINITE_DATUM"
+  | "GLIMMER_INVALID_LOG_DOMAIN"
+  | "GLIMMER_UNSORTED_X_DOMAIN"
+  | "GLIMMER_LOW_CONTRAST"
+  | "GLIMMER_PIE_SLICE_OVERLOAD"
+  | "GLIMMER_INVALID_SPEC";
+
+export interface JsonPatchOp {
+  readonly op: "replace" | "add" | "remove";
+  readonly path: string;
+  readonly value?: unknown;
+}
+
+export interface DiagnosticIssue {
+  readonly code: DiagnosticCode;
+  readonly severity: "info" | "warning" | "error";
+  readonly path: string;
+  readonly message: string;
+  readonly suggestion: string;
+  readonly patch?: readonly JsonPatchOp[];
+}
+
+export interface DigestPoint {
+  readonly x: string | number;
+  readonly y: number;
+}
+
+export interface DigestOutlier extends DigestPoint {
+  readonly zScore: number;
+}
+
+export interface SeriesDigest {
+  readonly id: string;
+  readonly label: string;
+  readonly mark: MarkType;
+  readonly unit: string | null;
+  readonly count: number;
+  readonly validCount: number;
+  readonly nullCount: number;
+  readonly min: DigestPoint | null;
+  readonly max: DigestPoint | null;
+  readonly first: DigestPoint | null;
+  readonly last: DigestPoint | null;
+  readonly mean: number | null;
+  readonly median: number | null;
+  readonly delta: number | null;
+  readonly deltaPct: number | null;
+  readonly trend: TrendDirection;
+  readonly outliers: readonly DigestOutlier[];
+  readonly landmarks: readonly (readonly [string | number, number])[];
+}
+
+export type ChartStatus = "ready" | "empty" | "single-datum" | "degraded";
+
+export interface ChartDigest {
+  readonly schemaVersion: "1.0";
+  readonly chartId: string;
+  readonly kind: ChartKind;
+  readonly status: ChartStatus;
+  readonly title: string | null;
+  readonly caption: string;
+  readonly xDomain: readonly [string | number, string | number] | readonly string[] | null;
+  readonly yDomain: {
+    readonly left?: readonly [number, number];
+    readonly right?: readonly [number, number];
+  };
+  readonly series: readonly SeriesDigest[];
+  readonly diagnostics: readonly DiagnosticIssue[];
+}
+
+export interface FilterPredicate {
+  readonly field: string;
+  readonly operator: "eq" | "in" | "between";
+  readonly value: unknown;
+}
+
+export interface DashboardSpec {
+  readonly id: string;
+  readonly title?: string;
+  readonly columns?: number;
+  readonly sharedFilters?: readonly FilterPredicate[];
+  readonly panels: readonly {
+    readonly panelId: string;
+    readonly span?: number;
+    readonly chart: ChartSpec<Record<string, unknown>>;
+  }[];
+}
+
+export interface DashboardDigest {
+  readonly id: string;
+  readonly title: string | null;
+  readonly activeFilters: readonly FilterPredicate[];
+  readonly panels: readonly ChartDigest[];
+}
+
+export function levenshteinDistance(a: string, b: string): number {
+  const s = a.toLowerCase();
+  const t = b.toLowerCase();
+  const m = s.length;
+  const n = t.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0]!;
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j]!;
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      dp[j] = Math.min((dp[j] ?? 0) + 1, (dp[j - 1] ?? 0) + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n] ?? m;
+}
+
+export function findClosestField(target: string, candidates: readonly string[]): string | null {
+  if (candidates.length === 0) return null;
+  let best: string | null = null;
+  let bestScore = Infinity;
+
+  for (const cand of candidates) {
+    // Substring containment bonus + edit distance
+    const dist = levenshteinDistance(target, cand);
+    const containsBonus =
+      cand.toLowerCase().includes(target.toLowerCase()) ||
+      target.toLowerCase().includes(cand.toLowerCase())
+        ? -1.5
+        : 0;
+    const score = dist + containsBonus;
+    if (score < bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  return best;
+}
+
+export function humanizeKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+export function applyJsonPatch<T>(input: T, ops: readonly JsonPatchOp[]): T {
+  const clone = structuredClone(input) as unknown;
+  for (const op of ops) {
+    const parts = op.path
+      .split("/")
+      .slice(1)
+      .map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+    if (parts.length === 0) continue;
+
+    let cursor: unknown = clone;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i]!;
+      if (Array.isArray(cursor)) {
+        cursor = cursor[Number(seg)];
+      } else if (cursor && typeof cursor === "object") {
+        cursor = (cursor as Record<string, unknown>)[seg];
+      }
+    }
+    const lastSeg = parts[parts.length - 1]!;
+    if (Array.isArray(cursor)) {
+      const idx = Number(lastSeg);
+      if (op.op === "replace" || op.op === "add") {
+        cursor[idx] = op.value;
+      } else if (op.op === "remove") {
+        cursor.splice(idx, 1);
+      }
+    } else if (cursor && typeof cursor === "object") {
+      const obj = cursor as Record<string, unknown>;
+      if (op.op === "replace" || op.op === "add") {
+        obj[lastSeg] = op.value;
+      } else if (op.op === "remove") {
+        delete obj[lastSeg];
+      }
+    }
+  }
+  return clone as T;
+}
+
+function inspectSampleKeys(rows: readonly unknown[]): {
+  allKeys: string[];
+  numericKeys: string[];
+  stringKeys: string[];
+} {
+  const keySet = new Set<string>();
+  const numSet = new Set<string>();
+  const strSet = new Set<string>();
+
+  const limit = Math.min(rows.length, 25);
+  for (let i = 0; i < limit; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== "object") continue;
+    for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
+      keySet.add(k);
+      if (typeof v === "number" && Number.isFinite(v)) numSet.add(k);
+      else if (typeof v === "string" || v instanceof Date) strSet.add(k);
+    }
+  }
+
+  return {
+    allKeys: [...keySet],
+    numericKeys: [...numSet],
+    stringKeys: [...strSet]
+  };
+}
+
+function extractPrimaryYEncoding<T>(
+  y: ChartSpec<T>["y"],
+  axisId: "left" | "right" = "left"
+): AxisEncoding<T> | undefined {
+  if (!y) return undefined;
+  if (Array.isArray(y)) {
+    const arr = y as readonly AxisEncoding<T>[];
+    return (
+      arr.find((a) => (a.id ?? a.orientation ?? "left") === axisId) ??
+      (axisId === "left" ? arr[0] : arr[1])
+    );
+  }
+  return axisId === "left" ? (y as AxisEncoding<T>) : undefined;
+}
+
+export function validateChartSpec<T = Record<string, unknown>>(
+  rawSpec: unknown
+): {
+  readonly valid: boolean;
+  readonly diagnostics: readonly DiagnosticIssue[];
+  readonly repairedSpec?: ChartSpec<T>;
+} {
+  const diagnostics: DiagnosticIssue[] = [];
+  const autoPatches: JsonPatchOp[] = [];
+
+  if (!rawSpec || typeof rawSpec !== "object") {
+    diagnostics.push({
+      code: "GLIMMER_INVALID_SPEC",
+      severity: "error",
+      path: "/",
+      message: "ChartSpec must be a non-null JSON object.",
+      suggestion: "Pass an object containing `kind`, `data`, and `series`."
+    });
+    return { valid: false, diagnostics };
+  }
+
+  const spec = rawSpec as Partial<ChartSpec<T>>;
+  const validKinds: readonly ChartKind[] = [
+    "cartesian",
+    "pie",
+    "donut",
+    "radar",
+    "radialBar",
+    "treemap",
+    "sunburst",
+    "sankey",
+    "funnel",
+    "heatmap",
+    "sparkline",
+    "bullet",
+    "histogram",
+    "boxplot",
+    "candlestick",
+    "waterfall"
+  ];
+
+  if (!spec.kind || !validKinds.includes(spec.kind)) {
+    diagnostics.push({
+      code: "GLIMMER_INVALID_SPEC",
+      severity: "error",
+      path: "/kind",
+      message: `Invalid or missing chart kind '${String(spec.kind)}'.`,
+      suggestion: `Use one of: ${validKinds.join(", ")}.`
+    });
+    return { valid: false, diagnostics };
+  }
+
+  const dataRows = Array.isArray(spec.data) ? spec.data : [];
+  const hasHierarchy = Boolean(spec.hierarchyRoot);
+  const hasSankey = Boolean(spec.sankey && spec.sankey.nodes.length > 0);
+
+  if (dataRows.length === 0 && !hasHierarchy && !hasSankey) {
+    diagnostics.push({
+      code: "GLIMMER_EMPTY_DATA",
+      severity: "info",
+      path: "/data",
+      message: "Chart dataset is empty (`data.length === 0`).",
+      suggestion: "Provide at least 1 record in `data` to render visual marks."
+    });
+  } else if (dataRows.length === 1 && !hasHierarchy && !hasSankey && spec.kind !== "bullet") {
+    diagnostics.push({
+      code: "GLIMMER_SINGLE_DATUM",
+      severity: "info",
+      path: "/data",
+      message: "Dataset contains a single datum; lines/areas will render an isolated anchor point.",
+      suggestion: "Provide 2 or more records if you intend to show a continuous trend."
+    });
+  }
+
+  const seriesList = Array.isArray(spec.series) ? spec.series : [];
+  if (seriesList.length === 0 && dataRows.length > 0 && !hasHierarchy && !hasSankey) {
+    diagnostics.push({
+      code: "GLIMMER_INVALID_SPEC",
+      severity: "error",
+      path: "/series",
+      message: "ChartSpec requires at least one series encoding in `series`.",
+      suggestion: "Add a series item such as `{ mark: 'line', key: 'value' }`."
+    });
+  }
+
+  const { allKeys, numericKeys, stringKeys } = inspectSampleKeys(dataRows);
+
+  // Check x.field existence if data is non-empty
+  if (spec.x?.field && dataRows.length > 0 && allKeys.length > 0 && !allKeys.includes(spec.x.field)) {
+    const closest = findClosestField(
+      spec.x.field,
+      stringKeys.length > 0 ? stringKeys : allKeys
+    );
+    const patch: JsonPatchOp[] | undefined = closest
+      ? [{ op: "replace", path: "/x/field", value: closest }]
+      : undefined;
+    if (patch) autoPatches.push(...patch);
+
+    diagnostics.push({
+      code: "GLIMMER_MISSING_FIELD_KEY",
+      severity: "error",
+      path: "/x/field",
+      message: `X-axis field '${spec.x.field}' does not exist on dataset records.`,
+      suggestion: closest
+        ? `Did you mean '${closest}'? Available fields: [${allKeys.map((k) => `'${k}'`).join(", ")}].`
+        : `Available fields: [${allKeys.map((k) => `'${k}'`).join(", ")}].`,
+      ...(patch ? { patch } : {})
+    });
+  }
+
+  // Check series keys, non-finite values, and log domain validity
+  const leftY = extractPrimaryYEncoding(spec.y, "left");
+  const rightY = extractPrimaryYEncoding(spec.y, "right");
+
+  for (let sIdx = 0; sIdx < seriesList.length; sIdx++) {
+    const s = seriesList[sIdx]!;
+    if (typeof s.key === "string" && dataRows.length > 0 && allKeys.length > 0) {
+      if (!allKeys.includes(s.key)) {
+        const candidates = numericKeys.length > 0 ? numericKeys : allKeys;
+        const closest = findClosestField(s.key, candidates);
+        const patch: JsonPatchOp[] | undefined = closest
+          ? [{ op: "replace", path: `/series/${sIdx}/key`, value: closest }]
+          : undefined;
+        if (patch) autoPatches.push(...patch);
+
+        diagnostics.push({
+          code: "GLIMMER_MISSING_FIELD_KEY",
+          severity: "error",
+          path: `/series/${sIdx}/key`,
+          message: `Series '${s.label ?? s.id ?? s.key}' references missing key '${s.key}'.`,
+          suggestion: closest
+            ? `Did you mean field '${closest}'? Available numeric keys: [${candidates.map((k) => `'${k}'`).join(", ")}].`
+            : `Use one of available keys: [${allKeys.map((k) => `'${k}'`).join(", ")}].`,
+          ...(patch ? { patch } : {})
+        });
+        continue;
+      }
+
+      // Check for NaN / Infinity values (distinct from clean `null` gaps)
+      let badCount = 0;
+      let hasZeroOrNeg = false;
+      let hasPos = false;
+
+      for (let i = 0; i < dataRows.length; i++) {
+        const row = dataRows[i] as Record<string, unknown> | undefined;
+        if (!row) continue;
+        const raw = row[s.key];
+        if (typeof raw === "number") {
+          if (!Number.isFinite(raw)) badCount++;
+          else {
+            if (raw <= 0) hasZeroOrNeg = true;
+            if (raw > 0) hasPos = true;
+          }
+        }
+      }
+
+      if (badCount > 0) {
+        diagnostics.push({
+          code: "GLIMMER_NON_FINITE_DATUM",
+          severity: "warning",
+          path: `/series/${sIdx}/key`,
+          message: `Series '${s.key}' contains ${badCount} NaN/Infinity value(s); they were coerced to null gaps.`,
+          suggestion: "Sanitize NaN/Infinity values to `null` or finite numbers upstream."
+        });
+      }
+
+      const activeAxis = (s.yAxisId ?? "left") === "right" ? rightY : leftY;
+      if (activeAxis?.scale === "log" && hasZeroOrNeg && (hasPos || dataRows.length > 0)) {
+        const yPath = Array.isArray(spec.y)
+          ? `/y/${s.yAxisId === "right" ? 1 : 0}/scale`
+          : "/y/scale";
+        const patch: JsonPatchOp[] = [{ op: "replace", path: yPath, value: "symlog" }];
+        autoPatches.push(...patch);
+
+        diagnostics.push({
+          code: "GLIMMER_INVALID_LOG_DOMAIN",
+          severity: "warning",
+          path: yPath,
+          message: `Logarithmic Y scale cannot cross or include zero for series '${s.key}'; automatically fell back to 'symlog'.`,
+          suggestion: "Use `scale: 'symlog'` for zero-crossing domains or filter values > 0.",
+          patch
+        });
+      }
+    }
+
+    if (s.color && s.color.startsWith("#")) {
+      const bg = spec.theme === "dark" ? "#09090b" : "#ffffff";
+      const ratio = contrastRatio(s.color, bg);
+      if (ratio < 1.6) {
+        diagnostics.push({
+          code: "GLIMMER_LOW_CONTRAST",
+          severity: "warning",
+          path: `/series/${sIdx}/color`,
+          message: `Series color '${s.color}' has low contrast (${ratio.toFixed(2)}:1) against background.`,
+          suggestion: "Omit `color` to use the perceptual OKLCH palette or choose a higher-contrast shade."
+        });
+      }
+    }
+  }
+
+  // Check unsorted numeric X domain on line/area charts
+  if (
+    spec.kind === "cartesian" &&
+    spec.x?.field &&
+    dataRows.length >= 3 &&
+    seriesList.some((s) => s.mark === "line" || s.mark === "area")
+  ) {
+    let allNumeric = true;
+    let unsorted = false;
+    let prevX = -Infinity;
+    for (let i = 0; i < dataRows.length; i++) {
+      const row = dataRows[i] as Record<string, unknown>;
+      const v = row?.[spec.x.field];
+      if (typeof v !== "number" || !Number.isFinite(v)) {
+        allNumeric = false;
+        break;
+      }
+      if (v < prevX) unsorted = true;
+      prevX = v;
+    }
+    if (allNumeric && unsorted) {
+      diagnostics.push({
+        code: "GLIMMER_UNSORTED_X_DOMAIN",
+        severity: "warning",
+        path: "/data",
+        message: `Numeric X field '${spec.x.field}' is not sorted ascending, which can cause zig-zag line paths.`,
+        suggestion: `Sort \`data\` by '${spec.x.field}' ascending before rendering line/area marks.`
+      });
+    }
+  }
+
+  // Perceptual check: pie/donut with too many slices
+  if ((spec.kind === "pie" || spec.kind === "donut") && dataRows.length > 7) {
+    diagnostics.push({
+      code: "GLIMMER_PIE_SLICE_OVERLOAD",
+      severity: "warning",
+      path: "/kind",
+      message: `${spec.kind} chart has ${dataRows.length} slices (> 7), degrading human angle comparison.`,
+      suggestion: "Consider grouping tail slices into 'Other' or switching to a sorted horizontal `BarChart`."
+    });
+  }
+
+  const hasError = diagnostics.some((d) => d.severity === "error");
+  let repairedSpec: ChartSpec<T> | undefined;
+  if (autoPatches.length > 0) {
+    try {
+      repairedSpec = applyJsonPatch(rawSpec as ChartSpec<T>, autoPatches);
+    } catch {
+      repairedSpec = undefined;
+    }
+  }
+
+  return {
+    valid: !hasError,
+    diagnostics,
+    ...(repairedSpec ? { repairedSpec } : {})
+  };
+}
+
+function resolveXLabel<T>(datum: T, index: number, xField?: string): string | number {
+  if (datum && typeof datum === "object") {
+    const rec = datum as Record<string, unknown>;
+    if (xField && xField in rec) {
+      const raw = rec[xField];
+      if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+      if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+      if (typeof raw === "string") return raw;
+    }
+    for (const fallback of ["name", "label", "category", "date", "month", "x"]) {
+      if (fallback in rec) {
+        const raw = rec[fallback];
+        if (typeof raw === "string" || (typeof raw === "number" && Number.isFinite(raw))) {
+          return raw;
+        }
+      }
+    }
+  }
+  return index;
+}
+
+function extractNumericValue<T>(
+  datum: T,
+  index: number,
+  key: SeriesEncoding<T>["key"]
+): number | null {
+  if (typeof key === "function") {
+    const v = key(datum, index);
+    return isFiniteNumber(v) ? v : null;
+  }
+  if (datum && typeof datum === "object") {
+    const raw = (datum as Record<string, unknown>)[key];
+    return isFiniteNumber(raw) ? raw : null;
+  }
+  return null;
+}
+
+export function computeChartDigest<T = Record<string, unknown>>(
+  spec: ChartSpec<T>,
+  opts?: DigestOptions
+): ChartDigest {
+  const inlineOpts = typeof spec.digest === "object" ? spec.digest : undefined;
+  const maxLandmarks = Math.max(3, Math.min(64, opts?.maxLandmarks ?? inlineOpts?.maxLandmarks ?? 12));
+  const maxOutliers = Math.max(1, Math.min(10, opts?.maxOutliers ?? inlineOpts?.maxOutliers ?? 5));
+
+  const chartId = spec.id ?? "glimmer-chart";
+  const validation = validateChartSpec(spec);
+  const diagnostics = validation.diagnostics;
+  const hasError = diagnostics.some((d) => d.severity === "error");
+
+  // Synthesize rows for hierarchy or sankey when `data` is empty
+  let effectiveRows: readonly Record<string, unknown>[] = (spec.data ?? []) as unknown as readonly Record<
+    string,
+    unknown
+  >[];
+  let effectiveSeries: readonly SeriesEncoding<Record<string, unknown>>[] =
+    spec.series as unknown as readonly SeriesEncoding<Record<string, unknown>>[];
+  let effectiveXField = spec.x?.field;
+
+  if (effectiveRows.length === 0 && spec.hierarchyRoot) {
+    const root = hierarchy(spec.hierarchyRoot).sum((d) => d.value ?? 0);
+    effectiveRows = root.leaves().map((leaf) => ({
+      name: leaf.data.name,
+      value: leaf.value
+    }));
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [
+        {
+          id: "hierarchy-value",
+          mark: spec.kind === "sunburst" ? "sunburst" : "treemap",
+          key: "value",
+          label: spec.title ?? "Value"
+        }
+      ];
+    }
+  } else if (effectiveRows.length === 0 && spec.sankey) {
+    effectiveRows = spec.sankey.links.map((l) => ({
+      flow: `${l.source} → ${l.target}`,
+      value: l.value
+    }));
+    effectiveXField = "flow";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [
+        {
+          id: "flow-value",
+          mark: "sankey",
+          key: "value",
+          label: "Flow Volume"
+        }
+      ];
+    }
+  }
+
+  let status: ChartStatus = "ready";
+  if (hasError) {
+    status = "degraded";
+  } else if (effectiveRows.length === 0) {
+    status = "empty";
+  } else if (effectiveRows.length === 1 && spec.kind !== "bullet") {
+    status = "single-datum";
+  }
+
+  const xLabels = effectiveRows.map((row, i) =>
+    resolveXLabel(row, i, effectiveXField ?? effectiveSeries[0]?.categoryKey)
+  );
+
+  let xDomain: ChartDigest["xDomain"] = null;
+  if (xLabels.length > 0) {
+    const allNumbers = xLabels.every((x): x is number => typeof x === "number");
+    if (allNumbers) {
+      let minX = xLabels[0]!;
+      let maxX = xLabels[0]!;
+      for (const v of xLabels) {
+        if (v < minX) minX = v;
+        if (v > maxX) maxX = v;
+      }
+      xDomain = [minX, maxX];
+    } else if (xLabels.length <= 12) {
+      xDomain = xLabels.map(String);
+    } else {
+      xDomain = [String(xLabels[0]), String(xLabels[xLabels.length - 1])];
+    }
+  }
+
+  let leftMin = Infinity;
+  let leftMax = -Infinity;
+  let rightMin = Infinity;
+  let rightMax = -Infinity;
+
+  const leftYAxis = extractPrimaryYEncoding(spec.y, "left");
+  const rightYAxis = extractPrimaryYEncoding(spec.y, "right");
+
+  const seriesDigests: SeriesDigest[] = effectiveSeries.map((s, sIdx) => {
+    const id =
+      s.id ?? (typeof s.key === "string" ? s.key : `series-${sIdx + 1}`);
+    const label = s.label ?? humanizeKey(id);
+    const axisId = s.yAxisId ?? "left";
+    const axisUnit = (axisId === "right" ? rightYAxis?.unit : leftYAxis?.unit) ?? null;
+    const unit = s.unit ?? axisUnit;
+
+    const values = effectiveRows.map((r, i) =>
+      extractNumericValue(
+        r as unknown as T,
+        i,
+        (s.closeKey ?? s.key) as SeriesEncoding<T>["key"]
+      )
+    );
+    const stats = summarizeSeries(values, maxOutliers);
+
+    if (stats.min && stats.max) {
+      if (axisId === "right") {
+        if (stats.min.value < rightMin) rightMin = stats.min.value;
+        if (stats.max.value > rightMax) rightMax = stats.max.value;
+      } else {
+        if (stats.min.value < leftMin) leftMin = stats.min.value;
+        if (stats.max.value > leftMax) leftMax = stats.max.value;
+      }
+    }
+
+    const toPt = (pt: { index: number; value: number } | null): DigestPoint | null =>
+      pt ? { x: xLabels[pt.index] ?? pt.index, y: pt.value } : null;
+
+    const validIndexed: { idx: number; xLabel: string | number; y: number }[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      if (isFiniteNumber(v)) {
+        validIndexed.push({ idx: i, xLabel: xLabels[i] ?? i, y: v });
+      }
+    }
+
+    const sampled = downsampleLttb(
+      validIndexed,
+      maxLandmarks,
+      (d) => d.idx,
+      (d) => d.y
+    );
+
+    const landmarks: (readonly [string | number, number])[] = sampled.map((p) => [
+      p.xLabel,
+      Number(p.y.toPrecision(8))
+    ]);
+
+    const outliers: DigestOutlier[] = stats.outliers.map((o) => ({
+      x: xLabels[o.index] ?? o.index,
+      y: o.value,
+      zScore: o.zScore
+    }));
+
+    return {
+      id,
+      label,
+      mark: s.mark,
+      unit,
+      count: stats.count,
+      validCount: stats.validCount,
+      nullCount: stats.nullCount,
+      min: toPt(stats.min),
+      max: toPt(stats.max),
+      first: toPt(stats.first),
+      last: toPt(stats.last),
+      mean: stats.mean,
+      median: stats.median,
+      delta: stats.delta,
+      deltaPct: stats.deltaPct,
+      trend: stats.trend,
+      outliers,
+      landmarks
+    };
+  });
+
+  const yDomain: ChartDigest["yDomain"] = {
+    ...(Number.isFinite(leftMin) && Number.isFinite(leftMax)
+      ? { left: [leftMin, leftMax] as const }
+      : {}),
+    ...(Number.isFinite(rightMin) && Number.isFinite(rightMax)
+      ? { right: [rightMin, rightMax] as const }
+      : {})
+  };
+
+  // Build deterministic factual 1-2 sentence caption
+  const titlePrefix = spec.title ? `${spec.title}: ` : "";
+  let caption: string;
+
+  if (status === "degraded") {
+    const firstErr = diagnostics.find((d) => d.severity === "error");
+    caption = `${titlePrefix}Degraded ${spec.kind} chart (${firstErr?.message ?? "configuration error"}).`;
+  } else if (status === "empty") {
+    caption = `${titlePrefix}Empty ${spec.kind} chart with 0 data points.`;
+  } else {
+    const primary = seriesDigests[0];
+    const fmtPreset =
+      effectiveSeries[0]?.format ??
+      leftYAxis?.format ??
+      (primary?.unit === "USD" ? "currency-compact" : "compact");
+
+    if (primary && primary.min && primary.max && primary.last) {
+      const domainPhrase =
+        xDomain && xDomain.length >= 2
+          ? ` across ${String(xDomain[0])}..${String(xDomain[xDomain.length - 1])}`
+          : "";
+      const deltaStr =
+        primary.deltaPct !== null
+          ? ` (${primary.deltaPct >= 0 ? "+" : ""}${primary.deltaPct}% overall, ${primary.trend})`
+          : ` (${primary.trend})`;
+      const secondaryClause =
+        seriesDigests.length > 1
+          ? ` Includes ${seriesDigests.length} series (${seriesDigests.map((s) => s.label).join(", ")}).`
+          : "";
+      caption =
+        `${titlePrefix}${humanizeKey(spec.kind)} chart${domainPhrase}. ` +
+        `${primary.label} ranges from ${formatValue(primary.min.y, fmtPreset)} (${String(primary.min.x)}) ` +
+        `to ${formatValue(primary.max.y, fmtPreset)} (${String(primary.max.x)}), ending at ${formatValue(primary.last.y, fmtPreset)}${deltaStr}.${secondaryClause}`;
+    } else {
+      caption = `${titlePrefix}${humanizeKey(spec.kind)} chart with ${effectiveRows.length} records.`;
+    }
+  }
+
+  return {
+    schemaVersion: "1.0",
+    chartId,
+    kind: spec.kind,
+    status,
+    title: spec.title ?? null,
+    caption,
+    xDomain,
+    yDomain,
+    series: seriesDigests,
+    diagnostics
+  };
+}
+
+export function estimateTokenCount(payload: string | unknown): number {
+  const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+export function formatDigestMarkdown(digest: ChartDigest): string {
+  const lines: string[] = [];
+  lines.push(`### ${digest.title ?? digest.chartId} (\`${digest.kind}\` · \`${digest.status}\`)`);
+  lines.push("");
+  lines.push(`> ${digest.caption}`);
+  lines.push("");
+
+  if (digest.series.length > 0) {
+    lines.push("| Series | Mark | Min | Max | Mean | Delta % | Trend |");
+    lines.push("|---|---|---:|---:|---:|---:|---|");
+    for (const s of digest.series) {
+      const minStr = s.min ? `${s.min.y} (@ ${String(s.min.x)})` : "—";
+      const maxStr = s.max ? `${s.max.y} (@ ${String(s.max.x)})` : "—";
+      const meanStr = s.mean !== null ? String(Number(s.mean.toFixed(2))) : "—";
+      const pctStr =
+        s.deltaPct !== null ? `${s.deltaPct >= 0 ? "+" : ""}${s.deltaPct}%` : "—";
+      lines.push(`| ${s.label} | \`${s.mark}\` | ${minStr} | ${maxStr} | ${meanStr} | ${pctStr} | ${s.trend} |`);
+    }
+  }
+
+  if (digest.diagnostics.length > 0) {
+    lines.push("");
+    lines.push("#### Diagnostics");
+    for (const d of digest.diagnostics) {
+      lines.push(`- **[${d.severity.toUpperCase()}] \`${d.code}\`** (\`${d.path}\`): ${d.message} _${d.suggestion}_`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+export function getChartSpecJsonSchema(): Record<string, unknown> {
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "https://glimmercn.dev/schemas/chart-spec-v1.json",
+    title: "GlimmerChartSpec",
+    type: "object",
+    required: ["kind", "data", "series"],
+    properties: {
+      id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
+      kind: {
+        type: "string",
+        enum: [
+          "cartesian",
+          "pie",
+          "donut",
+          "radar",
+          "radialBar",
+          "treemap",
+          "sunburst",
+          "sankey",
+          "funnel",
+          "heatmap",
+          "sparkline",
+          "bullet",
+          "histogram",
+          "boxplot",
+          "candlestick",
+          "waterfall"
+        ]
+      },
+      title: { type: "string", maxLength: 160 },
+      description: { type: "string", maxLength: 500 },
+      data: { type: "array", items: { type: "object" } },
+      x: {
+        type: "object",
+        properties: {
+          field: { type: "string" },
+          label: { type: "string" },
+          unit: { type: "string" },
+          format: { type: "string" },
+          scale: {
+            type: "string",
+            enum: ["linear", "pow", "sqrt", "log", "symlog", "time", "utc", "band", "point"]
+          }
+        }
+      },
+      y: {
+        oneOf: [
+          { type: "object" },
+          { type: "array", minItems: 1, maxItems: 2, items: { type: "object" } }
+        ]
+      },
+      series: {
+        type: "array",
+        minItems: 1,
+        maxItems: 32,
+        items: {
+          type: "object",
+          required: ["mark", "key"],
+          properties: {
+            id: { type: "string" },
+            mark: { type: "string" },
+            key: { type: "string" },
+            label: { type: "string" },
+            color: { type: "string" },
+            curve: { type: "string" },
+            stackId: { type: "string" },
+            connectNulls: { type: "boolean" },
+            yAxisId: { type: "string", enum: ["left", "right"] }
+          }
+        }
+      }
+    }
+  };
+}
+
+/**
+ * Generates clean, human-idiomatic TSX source code corresponding 1:1 to a `ChartSpec`.
+ */
+export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): string {
+  const heightProp = spec.height ? ` height={${spec.height}}` : " height={320}";
+  const titleProp = spec.title ? ` title=${JSON.stringify(spec.title)}` : "";
+
+  if (spec.kind === "pie" || spec.kind === "donut") {
+    const tag = spec.kind === "donut" ? "DonutChart" : "PieChart";
+    const s = spec.series[0];
+    const key = typeof s?.key === "string" ? s.key : "value";
+    const cat = s?.categoryKey ?? spec.x?.field ?? "name";
+    const centerProps =
+      spec.kind === "donut" && spec.centerValue
+        ? ` centerLabel=${JSON.stringify(spec.centerLabel ?? "")} centerValue=${JSON.stringify(spec.centerValue)}`
+        : "";
+    return [
+      `<${tag}`,
+      `  data={data}${titleProp}${heightProp}`,
+      `  categoryField=${JSON.stringify(cat)}`,
+      `  valueField=${JSON.stringify(key)}${centerProps}`,
+      `>`,
+      `  <Tooltip />`,
+      `  <Legend />`,
+      `</${tag}>`
+    ].join("\n");
+  }
+
+  if (spec.kind === "radar") {
+    const cat = spec.x?.field ?? "metric";
+    const seriesLines = spec.series.map((s) => {
+      const k = typeof s.key === "string" ? s.key : "value";
+      return `  <LineSeries field=${JSON.stringify(k)} label=${JSON.stringify(s.label ?? humanizeKey(k))} />`;
+    });
+    return [
+      `<RadarChart data={data}${titleProp}${heightProp} angleField=${JSON.stringify(cat)}>`,
+      ...seriesLines,
+      `  <Tooltip />`,
+      `  <Legend />`,
+      `</RadarChart>`
+    ].join("\n");
+  }
+
+  if (spec.kind === "treemap" || spec.kind === "sunburst") {
+    const tag = spec.kind === "sunburst" ? "SunburstChart" : "TreemapChart";
+    return `<${tag} root={hierarchyRoot}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "sankey") {
+    return `<SankeyChart nodes={sankey.nodes} links={sankey.links}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "sparkline") {
+    const k = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<Sparkline data={data} field=${JSON.stringify(k)}${titleProp} height={64} />`;
+  }
+
+  if (spec.kind === "bullet") {
+    const k = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<BulletChart data={data} field=${JSON.stringify(k)} target={${spec.target ?? 100}}${titleProp} height={96} />`;
+  }
+
+  const uniqueMarks = new Set(spec.series.map((s) => s.mark));
+  let rootTag = "ComposedChart";
+  if (spec.kind === "histogram") rootTag = "HistogramChart";
+  else if (spec.kind === "boxplot") rootTag = "BoxPlotChart";
+  else if (spec.kind === "candlestick") rootTag = "CandlestickChart";
+  else if (spec.kind === "waterfall") rootTag = "WaterfallChart";
+  else if (spec.kind === "heatmap") rootTag = "HeatmapChart";
+  else if (spec.kind === "funnel") rootTag = "FunnelChart";
+  else if (spec.kind === "radialBar") rootTag = "RadialBarChart";
+  else if (uniqueMarks.size === 1) {
+    const only = spec.series[0]?.mark;
+    if (only === "line") rootTag = "LineChart";
+    else if (only === "area") rootTag = "AreaChart";
+    else if (only === "bar") rootTag = "BarChart";
+    else if (only === "scatter") rootTag = "ScatterChart";
+  }
+
+  const children: string[] = [];
+  if (spec.grid !== false) children.push("  <Grid />");
+  if (spec.x?.field) {
+    const fmtAttr = spec.x.format ? ` format=${JSON.stringify(spec.x.format)}` : "";
+    children.push(`  <XAxis field=${JSON.stringify(spec.x.field)}${fmtAttr} />`);
+  }
+
+  const yAxes = Array.isArray(spec.y) ? spec.y : spec.y ? [spec.y] : [{}];
+  for (const ya of yAxes) {
+    const idAttr = ya.id && ya.id !== "left" ? ` id=${JSON.stringify(ya.id)} orientation="right"` : "";
+    const unitAttr = ya.unit ? ` unit=${JSON.stringify(ya.unit)}` : "";
+    const fmtAttr = ya.format ? ` format=${JSON.stringify(ya.format)}` : "";
+    const scaleAttr = ya.scale && ya.scale !== "linear" ? ` scale=${JSON.stringify(ya.scale)}` : "";
+    children.push(`  <YAxis${idAttr}${unitAttr}${fmtAttr}${scaleAttr} />`);
+  }
+
+  for (const s of spec.series) {
+    const keyStr = typeof s.key === "string" ? s.key : "value";
+    const labelAttr = s.label ? ` label=${JSON.stringify(s.label)}` : "";
+    const stackAttr = s.stackId ? ` stackId=${JSON.stringify(s.stackId)}` : "";
+    const curveAttr = s.curve && s.curve !== "monotoneX" ? ` curve=${JSON.stringify(s.curve)}` : "";
+    const dashAttr = s.strokeDasharray ? ` strokeDasharray=${JSON.stringify(s.strokeDasharray)}` : "";
+    const axisAttr = s.yAxisId === "right" ? ` yAxisId="right"` : "";
+
+    if (s.mark === "area") {
+      children.push(`  <AreaSeries field=${JSON.stringify(keyStr)}${labelAttr}${stackAttr}${curveAttr}${axisAttr} />`);
+    } else if (s.mark === "bar") {
+      children.push(`  <BarSeries field=${JSON.stringify(keyStr)}${labelAttr}${stackAttr}${axisAttr} />`);
+    } else if (s.mark === "scatter") {
+      children.push(`  <ScatterSeries field=${JSON.stringify(keyStr)}${labelAttr}${axisAttr} />`);
+    } else if (s.mark === "candlestick") {
+      children.push(
+        `  <CandlestickSeries openField=${JSON.stringify(s.openKey ?? "open")} highField=${JSON.stringify(s.highKey ?? "high")} lowField=${JSON.stringify(s.lowKey ?? "low")} closeField=${JSON.stringify(s.closeKey ?? keyStr)} />`
+      );
+    } else {
+      children.push(
+        `  <LineSeries field=${JSON.stringify(keyStr)}${labelAttr}${curveAttr}${dashAttr}${axisAttr} />`
+      );
+    }
+  }
+
+  if (spec.annotations) {
+    for (const ann of spec.annotations) {
+      if (ann.kind === "line" && ann.y !== undefined) {
+        const lbl = ann.label ? ` label=${JSON.stringify(ann.label)}` : "";
+        children.push(`  <ReferenceLine y={${ann.y}}${lbl} />`);
+      } else if (ann.kind === "area" && ann.y0 !== undefined && ann.y1 !== undefined) {
+        const lbl = ann.label ? ` label=${JSON.stringify(ann.label)}` : "";
+        children.push(`  <ReferenceArea y0={${ann.y0}} y1={${ann.y1}}${lbl} />`);
+      }
+    }
+  }
+
+  if (spec.tooltip !== false) children.push("  <Tooltip />");
+  if (spec.legend !== false && spec.series.length > 1) children.push("  <Legend />");
+
+  return [`<${rootTag} data={data}${titleProp}${heightProp}>`, ...children, `</${rootTag}>`].join("\n");
+}
+
+export interface DatasetColumnProfile {
+  readonly field: string;
+  readonly inferredType: "numeric" | "temporal" | "categorical";
+  readonly distinctCount: number;
+  readonly nullCount: number;
+}
+
+export interface DatasetProfile<T extends Record<string, unknown> = Record<string, unknown>> {
+  readonly rowCount: number;
+  readonly columns: readonly DatasetColumnProfile[];
+  readonly recommendations: readonly {
+    readonly reason: string;
+    readonly spec: ChartSpec<T>;
+  }[];
+}
+
+export function profileDataset<T extends Record<string, unknown>>(
+  rows: readonly T[],
+  intent = ""
+): DatasetProfile<T> {
+  const rowCount = rows.length;
+  if (rowCount === 0) {
+    return { rowCount: 0, columns: [], recommendations: [] };
+  }
+
+  const keys = Object.keys(rows[0] ?? {});
+  const columns: DatasetColumnProfile[] = keys.map((field) => {
+    let numCount = 0;
+    let dateLikeCount = 0;
+    let nullCount = 0;
+    const distinct = new Set<string>();
+
+    for (const r of rows) {
+      const v = r[field];
+      if (v === null || v === undefined) {
+        nullCount++;
+        continue;
+      }
+      distinct.add(String(v));
+      if (typeof v === "number" && Number.isFinite(v)) {
+        numCount++;
+      } else if (
+        v instanceof Date ||
+        (typeof v === "string" &&
+          (/^\d{4}-\d{2}/.test(v) || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(v) || /^Q[1-4]\b/i.test(v)))
+      ) {
+        dateLikeCount++;
+      }
+    }
+
+    const valid = Math.max(1, rowCount - nullCount);
+    const inferredType: DatasetColumnProfile["inferredType"] =
+      numCount / valid >= 0.8
+        ? "numeric"
+        : dateLikeCount / valid >= 0.7
+          ? "temporal"
+          : "categorical";
+
+    return {
+      field,
+      inferredType,
+      distinctCount: distinct.size,
+      nullCount
+    };
+  });
+
+  const temporalCol = columns.find((c) => c.inferredType === "temporal");
+  const catCol = columns.find((c) => c.inferredType === "categorical");
+  const numCols = columns.filter((c) => c.inferredType === "numeric");
+  const recommendations: { reason: string; spec: ChartSpec<T> }[] = [];
+  const lowerIntent = intent.toLowerCase();
+
+  if (temporalCol && numCols.length > 0) {
+    recommendations.push({
+      reason: `Temporal field '${temporalCol.field}' paired with ${numCols.slice(0, 3).length} numeric metric(s) suits a multi-series LineChart.`,
+      spec: {
+        kind: "cartesian",
+        title: `${numCols.slice(0, 2).map((c) => humanizeKey(c.field)).join(" vs ")} over ${humanizeKey(temporalCol.field)}`,
+        data: rows,
+        x: { field: temporalCol.field },
+        y: { format: "compact" },
+        series: numCols.slice(0, 3).map((c) => ({
+          mark: "line" as const,
+          key: c.field,
+          label: humanizeKey(c.field)
+        }))
+      }
+    });
+  }
+
+  if (catCol && numCols.length > 0) {
+    const firstNum = numCols[0]!;
+    if (lowerIntent.includes("share") || lowerIntent.includes("proportion") || lowerIntent.includes("pie")) {
+      if (rowCount <= 6) {
+        recommendations.push({
+          reason: `Part-to-whole proportion with ${rowCount} categories (<= 6) fits a DonutChart cleanly.`,
+          spec: {
+            kind: "donut",
+            title: `${humanizeKey(firstNum.field)} Share by ${humanizeKey(catCol.field)}`,
+            data: rows,
+            x: { field: catCol.field },
+            series: [{ mark: "pie", key: firstNum.field, categoryKey: catCol.field }]
+          }
+        });
+      } else {
+        recommendations.push({
+          reason: `Dataset has ${rowCount} categories (> 6); recommending a horizontal BarChart instead of an overloaded PieChart for accurate human comparison.`,
+          spec: {
+            kind: "cartesian",
+            layout: "horizontal",
+            title: `${humanizeKey(firstNum.field)} by ${humanizeKey(catCol.field)}`,
+            data: rows,
+            x: { field: catCol.field },
+            series: [{ mark: "bar", key: firstNum.field, label: humanizeKey(firstNum.field) }]
+          }
+        });
+      }
+    } else {
+      recommendations.push({
+        reason: `Categorical dimension '${catCol.field}' with numeric value(s) compares best with a grouped BarChart.`,
+        spec: {
+          kind: "cartesian",
+          title: `${humanizeKey(firstNum.field)} by ${humanizeKey(catCol.field)}`,
+          data: rows,
+          x: { field: catCol.field },
+          series: numCols.slice(0, 2).map((c) => ({
+            mark: "bar" as const,
+            key: c.field,
+            label: humanizeKey(c.field)
+          }))
+        }
+      });
+    }
+  }
+
+  if (numCols.length >= 2) {
+    recommendations.push({
+      reason: `Two continuous metrics ('${numCols[0]!.field}' vs '${numCols[1]!.field}') enable correlation inspection via ScatterChart.`,
+      spec: {
+        kind: "cartesian",
+        title: `${humanizeKey(numCols[1]!.field)} vs ${humanizeKey(numCols[0]!.field)}`,
+        data: rows,
+        x: { field: numCols[0]!.field, scale: "linear" },
+        y: { format: "compact" },
+        series: [{ mark: "scatter", key: numCols[1]!.field, label: humanizeKey(numCols[1]!.field) }]
+      }
+    });
+  }
+
+  return { rowCount, columns, recommendations };
+}
+
+export interface SemanticChartDiff {
+  readonly kindChanged: boolean;
+  readonly statusChanged: boolean;
+  readonly seriesChanges: readonly {
+    readonly id: string;
+    readonly meanDelta: number | null;
+    readonly trendBefore: TrendDirection | null;
+    readonly trendAfter: TrendDirection | null;
+  }[];
+  readonly summary: string;
+}
+
+export function diffChartDigests(prev: ChartDigest, next: ChartDigest): SemanticChartDiff {
+  const prevMap = new Map(prev.series.map((s) => [s.id, s]));
+  const changes = next.series.map((curr) => {
+    const old = prevMap.get(curr.id);
+    const meanDelta =
+      old?.mean !== null && old?.mean !== undefined && curr.mean !== null
+        ? Number((curr.mean - old.mean).toFixed(4))
+        : null;
+    return {
+      id: curr.id,
+      meanDelta,
+      trendBefore: old?.trend ?? null,
+      trendAfter: curr.trend
+    };
+  });
+
+  const summaryParts: string[] = [];
+  if (prev.kind !== next.kind) summaryParts.push(`kind changed ${prev.kind} → ${next.kind}`);
+  if (prev.status !== next.status) summaryParts.push(`status changed ${prev.status} → ${next.status}`);
+  for (const ch of changes) {
+    if (ch.trendBefore && ch.trendBefore !== ch.trendAfter) {
+      summaryParts.push(`${ch.id} trend shifted ${ch.trendBefore} → ${ch.trendAfter}`);
+    } else if (ch.meanDelta !== null && ch.meanDelta !== 0) {
+      summaryParts.push(`${ch.id} mean shifted ${ch.meanDelta > 0 ? "+" : ""}${ch.meanDelta}`);
+    }
+  }
+
+  return {
+    kindChanged: prev.kind !== next.kind,
+    statusChanged: prev.status !== next.status,
+    seriesChanges: changes,
+    summary: summaryParts.length > 0 ? summaryParts.join("; ") : "No semantic differences detected."
+  };
+}
+
+export function computeDashboardDigest(spec: DashboardSpec, opts?: DigestOptions): DashboardDigest {
+  const filters = spec.sharedFilters ?? [];
+  const panels = spec.panels.map((panel) => {
+    let filteredData = panel.chart.data;
+    if (filters.length > 0 && filteredData.length > 0) {
+      filteredData = filteredData.filter((row) =>
+        filters.every((f) => {
+          const v = row[f.field];
+          if (f.operator === "eq") return v === f.value;
+          if (f.operator === "in" && Array.isArray(f.value)) return f.value.includes(v);
+          if (
+            f.operator === "between" &&
+            Array.isArray(f.value) &&
+            typeof v === "number" &&
+            typeof f.value[0] === "number" &&
+            typeof f.value[1] === "number"
+          ) {
+            return v >= f.value[0] && v <= f.value[1];
+          }
+          return true;
+        })
+      );
+    }
+    return computeChartDigest(
+      { ...panel.chart, id: panel.chart.id ?? panel.panelId, data: filteredData },
+      { maxLandmarks: opts?.maxLandmarks ?? 8 }
+    );
+  });
+
+  return {
+    id: spec.id,
+    title: spec.title ?? null,
+    activeFilters: filters,
+    panels
+  };
+}
+
+export interface StreamingParseResult {
+  readonly complete: boolean;
+  readonly spec: Partial<ChartSpec<Record<string, unknown>>> | null;
+}
+
+/**
+ * Incrementally closes partial JSON chunks streamed from an LLM tool call so `<StreamingChart>`
+ * can progressively render chart chrome, axes, and incoming rows without throwing syntax errors.
+ */
+export function parseStreamingChartSpec(partialJsonChunk: string): StreamingParseResult {
+  const trimmed = partialJsonChunk.trim();
+  if (!trimmed) return { complete: false, spec: null };
+
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<ChartSpec<Record<string, unknown>>>;
+    return { complete: true, spec: parsed };
+  } catch {
+    // Balance open strings, brackets, and trailing commas
+    let attempt = trimmed;
+    const stack: string[] = [];
+    let inString = false;
+    let escaped = false;
+
+    for (let i = 0; i < attempt.length; i++) {
+      const ch = attempt[i]!;
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (!inString) {
+        if (ch === "{") stack.push("}");
+        else if (ch === "[") stack.push("]");
+        else if (ch === "}" || ch === "]") stack.pop();
+      }
+    }
+
+    if (inString) attempt += '"';
+    attempt = attempt.replace(/,\s*$/, "").replace(/:\s*$/, ": null");
+    while (stack.length > 0) {
+      attempt += stack.pop()!;
+    }
+
+    try {
+      const repaired = JSON.parse(attempt) as Partial<ChartSpec<Record<string, unknown>>>;
+      return { complete: false, spec: repaired };
+    } catch {
+      return { complete: false, spec: null };
+    }
+  }
+}
+
+export * from "./fixtures.js";
+

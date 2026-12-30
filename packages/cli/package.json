@@ -1,0 +1,16 @@
+{
+  "name": "@glimmercn/cli",
+  "version": "0.1.0",
+  "description": "Headless SSR SVG + 2x4 Unicode Braille terminal chart previewer & MCP server for AI agents",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "bin": {
+    "glimmer": "./src/bin.ts"
+  },
+  "dependencies": {
+    "@glimmercn/primitives": "0.1.0",
+    "@glimmercn/digest": "0.1.0",
+    "@glimmercn/react": "0.1.0"
+  }
+}

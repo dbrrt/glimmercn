@@ -1,0 +1,19 @@
+{
+  "name": "@glimmercn/primitives",
+  "version": "0.1.0",
+  "description": "Pure TypeScript visualization math, scales, shapes, OKLCH colors, spatial hit-testing, and layouts (D3.js replacement)",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./array": "./src/array/index.ts",
+    "./color": "./src/color/index.ts",
+    "./scale": "./src/scale/index.ts",
+    "./shape": "./src/shape/index.ts",
+    "./spatial": "./src/spatial/index.ts",
+    "./hierarchy": "./src/hierarchy/index.ts",
+    "./flow": "./src/flow/index.ts"
+  }
+}

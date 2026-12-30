@@ -1,0 +1,16 @@
+{
+  "name": "@glimmercn/storybook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "storybook": "storybook dev -p 6006 --no-open",
+    "build-storybook": "storybook build -o ../../storybook-static"
+  },
+  "dependencies": {
+    "@glimmercn/primitives": "0.1.0",
+    "@glimmercn/digest": "0.1.0",
+    "@glimmercn/react": "0.1.0",
+    "@glimmercn/cli": "0.1.0"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "glimmercn-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "preview:charts": "npm --workspace @glimmercn/preview run dev",
+    "build:preview": "npm --workspace @glimmercn/preview run build",
+    "storybook": "npm --workspace @glimmercn/storybook run storybook",
+    "build:storybook": "npm --workspace @glimmercn/storybook run build-storybook",
+    "glimmer": "tsx packages/cli/src/bin.ts"
+  },
+  "devDependencies": {
+    "@storybook/addon-a11y": "10.6.11",
+    "@storybook/addon-docs": "10.6.11",
+    "@storybook/react-vite": "10.6.11",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "storybook": "10.6.11",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.7"
+  }
+}

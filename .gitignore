@@ -1,0 +1,14 @@
+# Spec Kit feature specifications & local caches
+/specs/
+/.specify/integrations/.cache/
+/.grok/
+
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+storybook-static/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
