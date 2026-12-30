@@ -23,12 +23,29 @@ import {
 import {
   DonutChart,
   FunnelChart,
+  GaugeChart,
   PieChart,
   RadarChart,
   RadialBarChart
 } from "../radial/RadialCharts.js";
-import { SankeyChart, SunburstChart, TreemapChart } from "../hierarchy/HierarchyCharts.js";
+import {
+  ChordChart,
+  CirclePackingChart,
+  SankeyChart,
+  SunburstChart,
+  TreeChart,
+  TreemapChart
+} from "../hierarchy/HierarchyCharts.js";
 import { BulletChart, Sparkline } from "../micro/MicroCharts.js";
+import {
+  BubbleChart,
+  CalendarChart,
+  DumbbellChart,
+  LollipopChart,
+  RidgelineChart,
+  SlopeChart,
+  ViolinChart
+} from "../statistical/StatisticalCharts.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -70,6 +87,9 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "funnel") {
     return <FunnelChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
+  if (spec.kind === "gauge") {
+    return <GaugeChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
   if (spec.kind === "treemap") {
     return (
       <TreemapChart
@@ -86,6 +106,22 @@ export function Chart<TDatum = Record<string, unknown>>(
       />
     );
   }
+  if (spec.kind === "pack") {
+    return (
+      <CirclePackingChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "tree") {
+    return (
+      <TreeChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
   if (spec.kind === "sankey") {
     return (
       <SankeyChart
@@ -93,6 +129,35 @@ export function Chart<TDatum = Record<string, unknown>>(
         {...sizeProps}
       />
     );
+  }
+  if (spec.kind === "chord") {
+    return (
+      <ChordChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "bubble") {
+    return <BubbleChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "lollipop") {
+    return <LollipopChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "dumbbell") {
+    return <DumbbellChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "slope") {
+    return <SlopeChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "violin") {
+    return <ViolinChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "ridgeline") {
+    return <RidgelineChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "calendar") {
+    return <CalendarChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
   if (spec.kind === "sparkline") {
     return <Sparkline data={spec.data} _specOverride={spec} {...sizeProps} />;
@@ -140,6 +205,105 @@ export function extractChartSpec(
       data,
       x: { field: cat },
       series: [{ id: val, mark: "pie", key: val, categoryKey: cat }]
+    };
+  }
+
+  if (element.type === GaugeChart) {
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    const gaugeData =
+      data.length > 0
+        ? data
+        : typeof p.value === "number"
+          ? [{ label: typeof p.label === "string" ? p.label : (title ?? "Gauge"), [valField]: p.value }]
+          : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "gauge",
+      ...(title ? { title } : {}),
+      ...(typeof p.min === "number" ? { min: p.min } : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      ...(typeof p.target === "number" ? { target: p.target } : {}),
+      ...(Array.isArray(p.ranges) ? { ranges: p.ranges as readonly number[] } : {}),
+      data: gaugeData,
+      series: [{ id: valField, mark: "gauge", key: valField }]
+    };
+  }
+
+  if (element.type === BubbleChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    const sizeField = typeof p.sizeField === "string" ? p.sizeField : "size";
+    return {
+      ...(id ? { id } : {}),
+      kind: "bubble",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: yField,
+          mark: "bubble",
+          key: yField,
+          sizeKey: sizeField,
+          ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === LollipopChart) {
+    const cat = typeof p.categoryField === "string" ? p.categoryField : "category";
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "lollipop",
+      ...(title ? { title } : {}),
+      ...(p.layout === "horizontal" ? { layout: "horizontal" } : {}),
+      data,
+      x: { field: cat },
+      series: [{ id: val, mark: "lollipop", key: val }]
+    };
+  }
+
+  if (element.type === DumbbellChart || element.type === SlopeChart) {
+    const cat = typeof p.categoryField === "string" ? p.categoryField : "category";
+    const startField = typeof p.startField === "string" ? p.startField : "start";
+    const endField = typeof p.endField === "string" ? p.endField : "end";
+    const kind = element.type === DumbbellChart ? "dumbbell" : "slope";
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: cat },
+      series: [{ id: endField, mark: kind, key: endField, y0Key: startField }]
+    };
+  }
+
+  if (element.type === ViolinChart || element.type === RidgelineChart) {
+    const cat = typeof p.categoryField === "string" ? p.categoryField : "category";
+    const val = typeof p.valueField === "string" ? p.valueField : "values";
+    const kind = element.type === ViolinChart ? "violin" : "ridgeline";
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: cat },
+      series: [{ id: val, mark: kind, key: val }]
+    };
+  }
+
+  if (element.type === CalendarChart) {
+    const dateField = typeof p.dateField === "string" ? p.dateField : "date";
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "calendar",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: dateField },
+      series: [{ id: val, mark: "calendar", key: val }]
     };
   }
 

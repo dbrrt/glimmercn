@@ -13,6 +13,7 @@ import {
   formatOklch,
   hierarchy,
   interpolateOklch,
+  kernelDensityEstimate,
   linePath,
   niceTicks,
   packLayout,
@@ -45,11 +46,18 @@ describe("@glimmercn/primitives", () => {
     expect(logValid.invert(200)).toBeCloseTo(100, 4);
     expect(logValid.invalidLogDomain).toBeUndefined();
 
-    // Zero-crossing log scale safely falls back to symlog without NaN
-    const logZero = scaleLog({ domain: [0, 100], range: [0, 200] });
+    // Zero-crossing log scale safely falls back to symlog without NaN and produces non-bunched ticks
+    const logZero = scaleLog({ domain: [0, 100], range: [200, 0] });
     expect(logZero.invalidLogDomain).toBe(true);
     expect(Number.isFinite(logZero(0))).toBe(true);
     expect(Number.isFinite(logZero(50))).toBe(true);
+    const symlogTicks = logZero.ticks(5);
+    expect(symlogTicks.length).toBeGreaterThanOrEqual(3);
+    // Ticks must be separated in transformed pixel space (not linear 0,20,40,60,80,100 bunched at top)
+    for (let i = 1; i < symlogTicks.length; i++) {
+      const gapPx = Math.abs(logZero(symlogTicks[i]!) - logZero(symlogTicks[i - 1]!));
+      expect(gapPx).toBeGreaterThan(10);
+    }
 
     const band = scaleBand({ domain: ["A", "B", "C"], range: [0, 300], paddingInner: 0.2, paddingOuter: 0.1 });
     expect(band("A")).toBeDefined();
@@ -88,6 +96,11 @@ describe("@glimmercn/primitives", () => {
     expect(sampled.length).toBe(24);
     expect(sampled[0]).toEqual(dense[0]);
     expect(sampled[23]).toEqual(dense[499]);
+
+    const kde = kernelDensityEstimate([18, 21, 22, 24, 25, 26, 28, 30, 32], { samples: 32 });
+    expect(kde.length).toBe(32);
+    expect(kde.every((pt) => pt.density >= 0 && Number.isFinite(pt.x))).toBe(true);
+    expect(Math.max(...kde.map((pt) => pt.density))).toBeGreaterThan(0);
   });
 
   it("handles perceptual OKLCH parsing, interpolation, WCAG contrast, and CVD simulation", () => {

@@ -163,7 +163,7 @@ function BasePieChart<TDatum = Record<string, unknown>>(
       solveAutoMargins({
         width,
         height,
-        userMargin: { top: 18, right: 24, bottom: 32, left: 24 }
+        userMargin: { top: 18, right: 24, bottom: 18, left: 24 }
       }),
     [width, height]
   );
@@ -214,6 +214,15 @@ function BasePieChart<TDatum = Record<string, unknown>>(
           ]
         };
       }}
+      footerSlot={(ctx) => (
+        <RenderLegendBar
+          items={entries.map((e) => ({ id: e.cat, label: e.cat, color: e.color }))}
+          hiddenSeries={ctx.hiddenSeries}
+          onToggle={ctx.toggleSeries}
+          onHover={ctx.setHighlightedSeriesId}
+          theme={themeTokens}
+        />
+      )}
       htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
     >
       {(ctx) => {
@@ -369,21 +378,6 @@ function BasePieChart<TDatum = Record<string, unknown>>(
                 </g>
               ) : null}
             </g>
-
-            <foreignObject
-              x={0}
-              y={Math.max(0, viewport.height - 26)}
-              width={viewport.width}
-              height={28}
-            >
-              <RenderLegendBar
-                items={entries.map((e) => ({ id: e.cat, label: e.cat, color: e.color }))}
-                hiddenSeries={ctx.hiddenSeries}
-                onToggle={ctx.toggleSeries}
-                onHover={ctx.setHighlightedSeriesId}
-                theme={themeTokens}
-              />
-            </foreignObject>
           </>
         );
       }}
@@ -486,6 +480,27 @@ export function RadarChart<TDatum = Record<string, unknown>>(
       itemCount={props.data.length}
       seriesCount={spec.series.length}
       onContainerMeasure={setSize}
+      footerSlot={(ctx) =>
+        spec.series.length > 1 ? (
+          <RenderLegendBar
+            items={spec.series.map((s, idx) => {
+              const id = s.id ?? (typeof s.key === "string" ? s.key : `radar-${idx}`);
+              return {
+                id,
+                label: s.label ?? humanizeKey(id),
+                color:
+                  s.color ??
+                  themeTokens.palette[idx % themeTokens.palette.length] ??
+                  "#2563eb"
+              };
+            })}
+            hiddenSeries={ctx.hiddenSeries}
+            onToggle={ctx.toggleSeries}
+            onHover={ctx.setHighlightedSeriesId}
+            theme={themeTokens}
+          />
+        ) : null
+      }
       htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
     >
       {(ctx) => {
@@ -630,33 +645,6 @@ export function RadarChart<TDatum = Record<string, unknown>>(
                 );
               })}
             </g>
-
-            {spec.series.length > 1 ? (
-              <foreignObject
-                x={0}
-                y={Math.max(0, viewport.height - 26)}
-                width={viewport.width}
-                height={28}
-              >
-                <RenderLegendBar
-                  items={spec.series.map((s, idx) => {
-                    const id = s.id ?? (typeof s.key === "string" ? s.key : `radar-${idx}`);
-                    return {
-                      id,
-                      label: s.label ?? humanizeKey(id),
-                      color:
-                        s.color ??
-                        themeTokens.palette[idx % themeTokens.palette.length] ??
-                        "#2563eb"
-                    };
-                  })}
-                  hiddenSeries={ctx.hiddenSeries}
-                  onToggle={ctx.toggleSeries}
-                  onHover={ctx.setHighlightedSeriesId}
-                  theme={themeTokens}
-                />
-              </foreignObject>
-            ) : null}
           </>
         );
       }}
@@ -928,6 +916,344 @@ export function FunnelChart<TDatum = Record<string, unknown>>(
                 );
               })}
             </g>
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+export interface GaugeChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data?: readonly TDatum[];
+  readonly value?: number;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly min?: number;
+  readonly max?: number;
+  readonly target?: number;
+  readonly ranges?: readonly number[];
+  readonly format?: ValueFormatPreset;
+  readonly label?: string;
+  readonly color?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+export function GaugeChart<TDatum = Record<string, unknown>>(
+  props: GaugeChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 480, height: props.height ?? 260 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : "value");
+
+  const rows: readonly TDatum[] = useMemo(() => {
+    if (props._specOverride?.data && props._specOverride.data.length > 0) {
+      return props._specOverride.data;
+    }
+    if (props.data && props.data.length > 0) return props.data;
+    if (props.value !== undefined) {
+      return [{ label: props.label ?? props.title ?? "Gauge", [valField]: props.value } as unknown as TDatum];
+    }
+    return [];
+  }, [props._specOverride?.data, props.data, props.value, props.label, props.title, valField]);
+
+  const minVal = props.min ?? props._specOverride?.min ?? 0;
+  const maxVal = Math.max(minVal + 1e-6, props.max ?? props._specOverride?.max ?? 100);
+  const targetVal = props.target ?? props._specOverride?.target;
+  const ranges = props.ranges ?? props._specOverride?.ranges;
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "number";
+
+  const firstRec = rows[0] as Record<string, unknown> | undefined;
+  const rawVal = props.value ?? (firstRec ? firstRec[valField] : undefined);
+  const actualVal = isFiniteNumber(rawVal) ? rawVal : 0;
+  const clampedVal = Math.max(minVal, Math.min(maxVal, actualVal));
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "gauge",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        min: minVal,
+        max: maxVal,
+        ...(targetVal !== undefined ? { target: targetVal } : {}),
+        ...(ranges ? { ranges } : {}),
+        data: rows,
+        series: [
+          {
+            id: valField,
+            mark: "gauge",
+            key: valField,
+            label: props.label ?? humanizeKey(valField),
+            format: fmt,
+            ...(props.color ? { color: props.color } : {})
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      props.title,
+      props.description,
+      minVal,
+      maxVal,
+      targetVal,
+      ranges,
+      rows,
+      valField,
+      props.label,
+      fmt,
+      props.color
+    ]
+  );
+
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 14, right: 20, bottom: 16, left: 20 } }),
+    [width, height]
+  );
+
+  const activeColor =
+    props.color ??
+    spec.series[0]?.color ??
+    themeTokens.palette[0] ??
+    "#2563eb";
+  const subtitle =
+    props.label ??
+    spec.centerLabel ??
+    (firstRec && typeof firstRec.label === "string" ? firstRec.label : spec.series[0]?.label ?? "");
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="gauge"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={rows.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={() => ({
+        xLabel: subtitle || (spec.title ?? "Gauge"),
+        px: viewport.width / 2,
+        py: viewport.height * 0.45,
+        items: [
+          {
+            seriesId: valField,
+            label: subtitle || "Value",
+            color: activeColor,
+            value: actualVal,
+            formattedValue: formatValue(actualVal, fmt)
+          }
+        ]
+      })}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const startAng = -Math.PI * 0.72;
+        const endAng = Math.PI * 0.72;
+        const sweep = endAng - startAng;
+        const valueToAngle = (v: number) => {
+          const t = Math.max(0, Math.min(1, (v - minVal) / (maxVal - minVal)));
+          return startAng + t * sweep;
+        };
+
+        const cx = viewport.plotBox.x + viewport.plotBox.width / 2;
+        const cy = viewport.plotBox.y + viewport.plotBox.height * 0.62;
+        const outerR = Math.max(
+          36,
+          Math.min(viewport.plotBox.width * 0.42, viewport.plotBox.height * 0.56)
+        );
+        const innerR = outerR * 0.75;
+        const valAng = valueToAngle(clampedVal);
+
+        const zoneStops =
+          ranges && ranges.length > 0
+            ? [minVal, ...ranges.filter((r) => r > minVal && r <= maxVal)]
+            : [];
+        const zoneColors = ["#ef4444", "#f59e0b", "#10b981", "#3b82f6"];
+
+        const startPt = {
+          x: Math.cos(startAng - Math.PI / 2) * ((innerR + outerR) / 2),
+          y: Math.sin(startAng - Math.PI / 2) * ((innerR + outerR) / 2)
+        };
+        const endPt = {
+          x: Math.cos(endAng - Math.PI / 2) * ((innerR + outerR) / 2),
+          y: Math.sin(endAng - Math.PI / 2) * ((innerR + outerR) / 2)
+        };
+
+        const tgtAng = targetVal !== undefined ? valueToAngle(targetVal) - Math.PI / 2 : null;
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+            transform={`translate(${Number(cx.toFixed(2))},${Number(cy.toFixed(2))})`}
+          >
+            {/* Background track arc */}
+            <path
+              d={arcPath({
+                innerRadius: innerR,
+                outerRadius: outerR,
+                startAngle: startAng,
+                endAngle: endAng
+              })}
+              fill={themeTokens.gridColor}
+            />
+
+            {/* Optional threshold range bands along outer rim */}
+            {zoneStops.length >= 2
+              ? zoneStops.slice(0, -1).map((z0, idx) => {
+                  const z1 = zoneStops[idx + 1]!;
+                  return (
+                    <path
+                      key={`zone-${idx}`}
+                      d={arcPath({
+                        innerRadius: outerR + 3,
+                        outerRadius: outerR + 6.5,
+                        startAngle: valueToAngle(z0),
+                        endAngle: valueToAngle(z1),
+                        padAngle: 0.012
+                      })}
+                      fill={zoneColors[idx % zoneColors.length]!}
+                      fillOpacity={0.72}
+                    />
+                  );
+                })
+              : null}
+
+            {/* Active progress arc */}
+            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="gauge">
+              <path
+                data-glimmer-role="datum"
+                data-glimmer-series={valField}
+                data-glimmer-index={0}
+                data-glimmer-x={subtitle || "Gauge"}
+                data-glimmer-y={actualVal}
+                d={arcPath({
+                  innerRadius: innerR,
+                  outerRadius: outerR,
+                  startAngle: startAng,
+                  endAngle: Math.max(startAng + 0.02, valAng)
+                })}
+                fill={activeColor}
+                style={{ cursor: "pointer" }}
+                onPointerMove={() =>
+                  ctx.setInteraction({
+                    mode: "hovering",
+                    activeIndex: 0,
+                    focusedSeriesIndex: 0,
+                    activeXLabel: subtitle || (spec.title ?? "Gauge"),
+                    pointerX: cx,
+                    pointerY: cy - outerR * 0.45,
+                    items: [
+                      {
+                        seriesId: valField,
+                        label: "Current",
+                        color: activeColor,
+                        value: actualVal,
+                        formattedValue: formatValue(actualVal, fmt)
+                      },
+                      ...(targetVal !== undefined
+                        ? [
+                            {
+                              seriesId: "target",
+                              label: "Target",
+                              color: themeTokens.foreground,
+                              value: targetVal,
+                              formattedValue: formatValue(targetVal, fmt)
+                            }
+                          ]
+                        : [])
+                    ]
+                  })
+                }
+                onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+              />
+            </g>
+
+            {/* Target marker line */}
+            {tgtAng !== null ? (
+              <line
+                x1={Number((Math.cos(tgtAng) * (innerR - 5)).toFixed(2))}
+                y1={Number((Math.sin(tgtAng) * (innerR - 5)).toFixed(2))}
+                x2={Number((Math.cos(tgtAng) * (outerR + 8)).toFixed(2))}
+                y2={Number((Math.sin(tgtAng) * (outerR + 8)).toFixed(2))}
+                stroke={themeTokens.foreground}
+                strokeWidth={2.4}
+                strokeLinecap="round"
+              />
+            ) : null}
+
+            {/* Center KPI readout */}
+            <text
+              x={0}
+              y={-6}
+              textAnchor="middle"
+              fill={themeTokens.foreground}
+              fontSize={Math.max(18, Math.min(28, Math.round(outerR * 0.28)))}
+              fontWeight={700}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {spec.centerValue ?? formatValue(actualVal, fmt)}
+            </text>
+            {subtitle ? (
+              <text
+                x={0}
+                y={14}
+                textAnchor="middle"
+                fill={themeTokens.mutedForeground}
+                fontSize={11.5}
+              >
+                {subtitle}
+              </text>
+            ) : null}
+
+            {/* Min / Max endpoint labels */}
+            <text
+              x={Number(startPt.x.toFixed(1))}
+              y={Number((startPt.y + 18).toFixed(1))}
+              textAnchor="middle"
+              fill={themeTokens.mutedForeground}
+              fontSize={10.5}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {formatValue(minVal, fmt)}
+            </text>
+            <text
+              x={Number(endPt.x.toFixed(1))}
+              y={Number((endPt.y + 18).toFixed(1))}
+              textAnchor="middle"
+              fill={themeTokens.mutedForeground}
+              fontSize={10.5}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {formatValue(maxVal, fmt)}
+            </text>
           </g>
         );
       }}

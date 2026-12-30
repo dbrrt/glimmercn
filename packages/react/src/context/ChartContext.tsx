@@ -110,6 +110,7 @@ export interface AutoMarginInput {
   readonly hasLeftAxis?: boolean;
   readonly hasRightAxis?: boolean;
   readonly hasBottomAxis?: boolean;
+  readonly hasBottomAxisLabel?: boolean;
   readonly maxLeftTickChars?: number;
   readonly maxRightTickChars?: number;
   readonly rotatedBottomTicks?: boolean;
@@ -123,15 +124,16 @@ export function solveAutoMargins(input: AutoMarginInput): CoordinateViewport {
 
   const charPx = 6.8;
   const autoLeft = input.hasLeftAxis
-    ? Math.max(38, Math.min(96, Math.ceil((input.maxLeftTickChars ?? 5) * charPx + 16)))
+    ? Math.max(40, Math.min(96, Math.ceil((input.maxLeftTickChars ?? 5) * charPx + 16)))
     : 16;
   const autoRight = input.hasRightAxis
-    ? Math.max(38, Math.min(96, Math.ceil((input.maxRightTickChars ?? 5) * charPx + 16)))
+    ? Math.max(40, Math.min(96, Math.ceil((input.maxRightTickChars ?? 5) * charPx + 16)))
     : 18;
+  const labelExtra = input.hasBottomAxisLabel ? 14 : 0;
   const autoBottom = input.hasBottomAxis
-    ? input.rotatedBottomTicks
-      ? Math.max(42, Math.min(84, Math.ceil((input.maxBottomTickChars ?? 8) * 4.8 + 18)))
-      : 32
+    ? (input.rotatedBottomTicks
+        ? Math.max(42, Math.min(84, Math.ceil((input.maxBottomTickChars ?? 8) * 4.8 + 18)))
+        : 28) + labelExtra
     : 14;
   const autoTop = 16;
 
@@ -207,9 +209,7 @@ export function useResponsiveViewport(
           explicitHeight ??
           (aspectRatio && aspectRatio > 0
             ? Math.round(nextW / aspectRatio)
-            : boxH > 24
-              ? boxH
-              : defaultH);
+            : defaultH);
         setMeasuredWidth(nextW);
         setMeasuredHeight(nextH);
       });
@@ -271,8 +271,8 @@ export interface ChartRootProps {
     datumIndex: number,
     seriesIndex: number
   ) => { xLabel: string; px: number; py: number; items: readonly TooltipPayloadItem[] } | null;
-  readonly headerSlot?: React.ReactNode;
-  readonly footerSlot?: React.ReactNode;
+  readonly headerSlot?: React.ReactNode | ((ctx: ChartContextValue) => React.ReactNode);
+  readonly footerSlot?: React.ReactNode | ((ctx: ChartContextValue) => React.ReactNode);
   readonly htmlOverlaySlot?: (ctx: ChartContextValue) => React.ReactNode;
   readonly children: (ctx: ChartContextValue) => React.ReactNode;
   readonly className?: string;
@@ -408,6 +408,22 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
   }, [props.digest, chartId]);
 
   const errorDiagnostics = props.digest.diagnostics.filter((d) => d.severity === "error");
+  const resolvedHeader =
+    typeof props.headerSlot === "function" ? props.headerSlot(ctxValue) : props.headerSlot;
+  const resolvedFooter =
+    typeof props.footerSlot === "function" ? props.footerSlot(ctxValue) : props.footerSlot;
+
+  const srOnlyStyle: React.CSSProperties = {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    padding: 0,
+    margin: -1,
+    overflow: "hidden",
+    clip: "rect(0, 0, 0, 0)",
+    whiteSpace: "nowrap",
+    border: 0
+  };
 
   return (
     <ChartContext.Provider value={ctxValue}>
@@ -433,6 +449,14 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
           ...props.style
         }}
       >
+        {/* Accessible chart title & caption referenced by aria-labelledby without SVG <title> native OS hover tooltips */}
+        <span id={titleId} style={srOnlyStyle}>
+          {props.title ?? `${props.kind} chart`}
+        </span>
+        <span id={descId} style={srOnlyStyle}>
+          {props.description ?? props.digest.caption}
+        </span>
+
         {props.title ? (
           <div
             style={{
@@ -446,11 +470,35 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
             }}
           >
             <span>{props.title}</span>
-            {props.headerSlot}
+            {resolvedHeader}
           </div>
         ) : (
-          props.headerSlot
+          resolvedHeader
         )}
+
+        {errorDiagnostics.length > 0 ? (
+          <div
+            role="alert"
+            data-glimmer-role="diagnostic-banner"
+            style={{
+              margin: "6px 12px 4px 12px",
+              padding: "8px 12px",
+              borderRadius: 8,
+              background: "rgba(225, 29, 72, 0.1)",
+              border: "1px solid rgba(225, 29, 72, 0.42)",
+              color: themeTokens.foreground,
+              fontSize: 12,
+              lineHeight: 1.45,
+              pointerEvents: "auto"
+            }}
+          >
+            <div style={{ fontWeight: 700, color: "#f43f5e", marginBottom: 2 }}>
+              Glimmer Diagnostic ({errorDiagnostics[0]!.code})
+            </div>
+            <div>{errorDiagnostics[0]!.message}</div>
+            <div style={{ opacity: 0.85, marginTop: 2 }}>{errorDiagnostics[0]!.suggestion}</div>
+          </div>
+        ) : null}
 
         <div style={{ position: "relative", width: "100%", height: props.viewport.height }}>
           <svg
@@ -463,35 +511,10 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
             aria-labelledby={`${titleId} ${descId}`}
             style={{ display: "block", width: "100%", height: "100%", overflow: "visible" }}
           >
-            <title id={titleId}>{props.title ?? `${props.kind} chart`}</title>
-            <desc id={descId}>{props.description ?? props.digest.caption}</desc>
             {props.children(ctxValue)}
           </svg>
 
-          {errorDiagnostics.length > 0 ? (
-            <div
-              role="alert"
-              data-glimmer-role="diagnostic-banner"
-              style={{
-                position: "absolute",
-                inset: "12px 16px auto 16px",
-                padding: "10px 12px",
-                borderRadius: 8,
-                background: "rgba(225, 29, 72, 0.1)",
-                border: "1px solid rgba(225, 29, 72, 0.45)",
-                color: themeTokens.foreground,
-                fontSize: 12,
-                lineHeight: 1.45,
-                pointerEvents: "auto"
-              }}
-            >
-              <div style={{ fontWeight: 700, color: "#e11d48", marginBottom: 4 }}>
-                Glimmer Diagnostic ({errorDiagnostics[0]!.code})
-              </div>
-              <div>{errorDiagnostics[0]!.message}</div>
-              <div style={{ opacity: 0.85, marginTop: 2 }}>{errorDiagnostics[0]!.suggestion}</div>
-            </div>
-          ) : props.digest.status === "empty" ? (
+          {errorDiagnostics.length === 0 && props.digest.status === "empty" ? (
             <div
               data-glimmer-role="empty-state"
               style={{
@@ -512,23 +535,13 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
           {props.htmlOverlaySlot?.(ctxValue)}
         </div>
 
-        {props.footerSlot}
+        {resolvedFooter}
 
         <div
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          style={{
-            position: "absolute",
-            width: 1,
-            height: 1,
-            padding: 0,
-            margin: -1,
-            overflow: "hidden",
-            clip: "rect(0, 0, 0, 0)",
-            whiteSpace: "nowrap",
-            border: 0
-          }}
+          style={srOnlyStyle}
         >
           {liveAnnouncement}
         </div>

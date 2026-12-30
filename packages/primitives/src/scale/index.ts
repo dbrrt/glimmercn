@@ -121,11 +121,87 @@ function symlogInverse(constant: number) {
   return (u: number) => Math.sign(u) * Math.expm1(Math.abs(u)) * constant;
 }
 
+function buildSymlogTicks(constant: number) {
+  const fwd = symlogForward(constant);
+  return (d0: number, d1: number, count: number): number[] => {
+    const lo = Math.min(d0, d1);
+    const hi = Math.max(d0, d1);
+    const safeCount = Math.max(2, Math.floor(count));
+    if (Math.max(Math.abs(lo), Math.abs(hi)) <= constant * 4) {
+      return niceTicks(d0, d1, safeCount);
+    }
+
+    const candidates = new Set<number>();
+    if (lo <= 0 && hi >= 0) candidates.add(0);
+
+    const addSignedDecades = (maxMag: number, sign: 1 | -1) => {
+      if (maxMag <= 0) return;
+      const minExp = Math.floor(Math.log10(Math.max(1e-9, constant)));
+      const maxExp = Math.ceil(Math.log10(maxMag));
+      for (let p = minExp; p <= maxExp; p++) {
+        const basePow = 10 ** p;
+        for (const mult of [1, 2, 5]) {
+          const val = Number((sign * mult * basePow).toPrecision(10));
+          if (val >= lo - 1e-9 && val <= hi + 1e-9) {
+            candidates.add(val);
+          }
+        }
+      }
+    };
+
+    if (hi > 0) addSignedDecades(hi, 1);
+    if (lo < 0) addSignedDecades(Math.abs(lo), -1);
+    candidates.add(Number(lo.toPrecision(10)));
+    candidates.add(Number(hi.toPrecision(10)));
+
+    const sorted = [...candidates].sort((a, b) => a - b);
+    if (sorted.length <= safeCount + 1) {
+      return d0 > d1 ? sorted.reverse() : sorted;
+    }
+
+    const uLo = fwd(lo);
+    const uHi = fwd(hi);
+    const spanU = uHi - uLo;
+    if (Math.abs(spanU) < 1e-12) return [lo];
+
+    // Pick candidates closest to evenly spaced targets in symlog space
+    const chosen: number[] = [];
+    const minGapU = spanU / (safeCount + 1.4);
+    for (let i = 0; i <= safeCount; i++) {
+      const targetU = uLo + (spanU * i) / safeCount;
+      let best = sorted[0]!;
+      let bestDist = Infinity;
+      for (const cand of sorted) {
+        const dist = Math.abs(fwd(cand) - targetU);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = cand;
+        }
+      }
+      if (chosen.length === 0) {
+        chosen.push(best);
+      } else {
+        const prev = chosen[chosen.length - 1]!;
+        if (best !== prev) {
+          if (Math.abs(fwd(best) - fwd(prev)) >= minGapU) {
+            chosen.push(best);
+          } else if (i === safeCount) {
+            // Ensure upper domain anchor replaces cramped penultimate tick
+            chosen[chosen.length - 1] = best;
+          }
+        }
+      }
+    }
+
+    return d0 > d1 ? chosen.reverse() : chosen;
+  };
+}
+
 export function scaleSymlog(
   opts: ContinuousScaleOptions<number> & { readonly constant?: number }
 ): ContinuousScale<number> {
   const c = opts.constant && opts.constant > 0 ? opts.constant : 1;
-  return buildNumericScale(opts, symlogForward(c), symlogInverse(c));
+  return buildNumericScale(opts, symlogForward(c), symlogInverse(c), buildSymlogTicks(c));
 }
 
 export function scaleLog(
@@ -139,7 +215,7 @@ export function scaleLog(
       { ...opts, nice: false },
       symlogForward(1),
       symlogInverse(1),
-      undefined,
+      buildSymlogTicks(1),
       true
     );
   }
@@ -169,6 +245,9 @@ export function scaleLog(
           }
         }
       }
+    }
+    if (powers.length < 2) {
+      return niceTicks(lo, hi, count);
     }
     powers.sort((x, y) => x - y);
     return lo > hi ? powers.reverse() : powers;

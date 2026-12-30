@@ -1,10 +1,14 @@
 import {
+  chordLayout,
   formatValue,
   hierarchy,
   isFiniteNumber,
+  kernelDensityEstimate,
+  packLayout,
   pieLayout,
   sankeyLayout,
   stackLayout,
+  treeLayout,
   treemapLayout
 } from "@glimmercn/primitives";
 import { humanizeKey, type AxisEncoding, type ChartSpec, type SeriesEncoding } from "@glimmercn/digest";
@@ -93,6 +97,21 @@ class BrailleCanvas {
     this.drawLine(x1, y0, x1, y1);
     this.drawLine(x1, y1, x0, y1);
     this.drawLine(x0, y1, x0, y0);
+  }
+
+  strokeCircle(cx: number, cy: number, r: number): void {
+    const rad = Math.max(0.5, r);
+    const steps = Math.max(12, Math.ceil(rad * 6));
+    for (let i = 0; i < steps; i++) {
+      const a0 = (i / steps) * Math.PI * 2;
+      const a1 = ((i + 1) / steps) * Math.PI * 2;
+      this.drawLine(
+        cx + Math.cos(a0) * rad,
+        cy + Math.sin(a0) * rad,
+        cx + Math.cos(a1) * rad,
+        cy + Math.sin(a1) * rad
+      );
+    }
   }
 
   toLines(): string[] {
@@ -289,6 +308,361 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
+  // Semi-circular Gauge
+  if (spec.kind === "gauge") {
+    const cx = w / 2;
+    const cy = h * 0.84;
+    const rOuter = Math.min(w * 0.44, h * 0.75);
+    const rInner = rOuter * 0.68;
+    const minV = spec.min ?? 0;
+    const maxV = spec.max ?? 100;
+    const span = Math.max(1e-9, maxV - minV);
+    const s0 = spec.series[0];
+    const val =
+      spec.data.length > 0 && s0 ? (readNum(spec.data[0]!, s0.key, 0) ?? minV) : minV;
+    const norm = Math.max(0, Math.min(1, (val - minV) / span));
+
+    const steps = 48;
+    for (let i = 0; i <= steps; i++) {
+      const frac = i / steps;
+      const ang = Math.PI + frac * Math.PI;
+      canvas.setPixel(cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter);
+      canvas.setPixel(cx + Math.cos(ang) * rInner, cy + Math.sin(ang) * rInner);
+      if (frac <= norm) {
+        canvas.drawLine(
+          cx + Math.cos(ang) * rInner,
+          cy + Math.sin(ang) * rInner,
+          cx + Math.cos(ang) * rOuter,
+          cy + Math.sin(ang) * rOuter
+        );
+      }
+    }
+    if (spec.target !== undefined) {
+      const tNorm = Math.max(0, Math.min(1, (spec.target - minV) / span));
+      const tAng = Math.PI + tNorm * Math.PI;
+      canvas.drawLine(
+        cx + Math.cos(tAng) * (rInner - 2),
+        cy + Math.sin(tAng) * (rInner - 2),
+        cx + Math.cos(tAng) * (rOuter + 2),
+        cy + Math.sin(tAng) * (rOuter + 2)
+      );
+    }
+    const fmt = s0?.format ?? "compact";
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Value: ${formatValue(val, fmt)} (Range ${formatValue(minV, fmt)}..${formatValue(maxV, fmt)})`
+    ].join("\n");
+  }
+
+  // Circle Packing
+  if (spec.kind === "pack" && spec.hierarchyRoot) {
+    const root = hierarchy(spec.hierarchyRoot)
+      .sum((d) => (d.children && d.children.length > 0 ? 0 : d.value ?? 1))
+      .sort((a, b) => b.value - a.value);
+    const packed = packLayout(root, { width: w, height: h, padding: 2 });
+    for (const node of packed.descendants()) {
+      if (node.depth > 0) {
+        canvas.strokeCircle(node.x, node.y, node.r);
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const topLeaves = packed
+      .leaves()
+      .slice(0, 5)
+      .map((l) => `${l.data.name} (${formatValue(l.value, "compact")})`)
+      .join(" · ");
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Nodes: ${topLeaves}`
+    ].join("\n");
+  }
+
+  // Node-Link Tree
+  if (spec.kind === "tree" && spec.hierarchyRoot) {
+    const orientation = spec.layout === "vertical" ? "vertical" : "horizontal";
+    const root = hierarchy(spec.hierarchyRoot).sum((d) =>
+      d.children && d.children.length > 0 ? 0 : d.value ?? 1
+    );
+    const tree = treeLayout(root, { width: w - 4, height: h - 4, orientation });
+    for (const link of tree.links()) {
+      canvas.drawLine(2 + link.source.x, 2 + link.source.y, 2 + link.target.x, 2 + link.target.y);
+    }
+    for (const node of tree.descendants()) {
+      canvas.fillRect(1 + node.x, 1 + node.y, 3 + node.x, 3 + node.y);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Root: ${root.data.name} → ${root.leaves().length} leaves`
+    ].join("\n");
+  }
+
+  // Relational Chord Diagram
+  if (spec.kind === "chord") {
+    const matrix = spec.chord?.matrix ?? [];
+    const names = spec.chord?.names ?? [];
+    const cx = w / 2;
+    const cy = h / 2;
+    const rad = Math.min(w, h) * 0.44;
+    if (matrix.length > 0) {
+      const graph = chordLayout(matrix, { padAngle: 0.05 });
+      for (const g of graph.groups) {
+        const steps = Math.max(6, Math.ceil((g.endAngle - g.startAngle) * 18));
+        for (let s = 0; s < steps; s++) {
+          const a0 = g.startAngle + ((g.endAngle - g.startAngle) * s) / steps - Math.PI / 2;
+          const a1 = g.startAngle + ((g.endAngle - g.startAngle) * (s + 1)) / steps - Math.PI / 2;
+          canvas.drawLine(
+            cx + Math.cos(a0) * rad,
+            cy + Math.sin(a0) * rad,
+            cx + Math.cos(a1) * rad,
+            cy + Math.sin(a1) * rad
+          );
+        }
+      }
+      for (const ch of graph.chords) {
+        const aSrc = (ch.source.startAngle + ch.source.endAngle) / 2 - Math.PI / 2;
+        const aTgt = (ch.target.startAngle + ch.target.endAngle) / 2 - Math.PI / 2;
+        canvas.drawLine(
+          cx + Math.cos(aSrc) * (rad - 2),
+          cy + Math.sin(aSrc) * (rad - 2),
+          cx + Math.cos(aTgt) * (rad - 2),
+          cy + Math.sin(aTgt) * (rad - 2)
+        );
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Entities: ${names.join(" ↔ ")}`
+    ].join("\n");
+  }
+
+  // Violin & Ridgeline KDE Distributions
+  if (spec.kind === "violin" || spec.kind === "ridgeline") {
+    const catField = spec.x?.field ?? "category";
+    const valKey = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "values";
+    const groups = new Map<string, number[]>();
+    for (let i = 0; i < spec.data.length; i++) {
+      const rec = spec.data[i] as Record<string, unknown>;
+      const cat = String(rec?.[catField] ?? `G${i + 1}`);
+      const bucket = groups.get(cat) ?? [];
+      const raw = rec?.[valKey];
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (isFiniteNumber(item)) bucket.push(item);
+        }
+      } else if (isFiniteNumber(raw)) {
+        bucket.push(raw);
+      }
+      if (!groups.has(cat)) groups.set(cat, bucket);
+    }
+    const entries = [...groups.entries()].filter(([, vals]) => vals.length > 0);
+    let gMin = Infinity;
+    let gMax = -Infinity;
+    for (const [, vals] of entries) {
+      for (const v of vals) {
+        if (v < gMin) gMin = v;
+        if (v > gMax) gMax = v;
+      }
+    }
+    if (!Number.isFinite(gMin) || !Number.isFinite(gMax)) {
+      gMin = 0;
+      gMax = 1;
+    } else if (gMin === gMax) {
+      gMin -= 1;
+      gMax += 1;
+    }
+
+    if (spec.kind === "violin" && entries.length > 0) {
+      const bandW = w / entries.length;
+      entries.forEach(([, vals], idx) => {
+        const kde = kernelDensityEstimate(vals, { samples: 24, domain: [gMin, gMax] });
+        const maxD = Math.max(1e-9, ...kde.map((p) => p.density));
+        const cx = (idx + 0.5) * bandW;
+        const halfW = bandW * 0.38;
+        for (let k = 0; k < kde.length - 1; k++) {
+          const p0 = kde[k]!;
+          const p1 = kde[k + 1]!;
+          const y0 = h - ((p0.x - gMin) / (gMax - gMin)) * h;
+          const y1 = h - ((p1.x - gMin) / (gMax - gMin)) * h;
+          const dx0 = (p0.density / maxD) * halfW;
+          const dx1 = (p1.density / maxD) * halfW;
+          canvas.drawLine(cx - dx0, y0, cx - dx1, y1);
+          canvas.drawLine(cx + dx0, y0, cx + dx1, y1);
+        }
+      });
+    } else if (entries.length > 0) {
+      const rowStep = h / Math.max(1, entries.length);
+      entries.forEach(([, vals], idx) => {
+        const kde = kernelDensityEstimate(vals, { samples: 32, domain: [gMin, gMax] });
+        const maxD = Math.max(1e-9, ...kde.map((p) => p.density));
+        const baseY = Math.min(h, (idx + 1) * rowStep);
+        const peakH = rowStep * 1.35;
+        for (let k = 0; k < kde.length - 1; k++) {
+          const p0 = kde[k]!;
+          const p1 = kde[k + 1]!;
+          const x0 = ((p0.x - gMin) / (gMax - gMin)) * w;
+          const x1 = ((p1.x - gMin) / (gMax - gMin)) * w;
+          const y0 = baseY - (p0.density / maxD) * peakH;
+          const y1 = baseY - (p1.density / maxD) * peakH;
+          canvas.drawLine(x0, y0, x1, y1);
+        }
+      });
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Cohorts: ${entries.map(([cat]) => cat).join(" · ")}`
+    ].join("\n");
+  }
+
+  // Calendar Activity Matrix
+  if (spec.kind === "calendar" && spec.data.length > 0) {
+    const s0 = spec.series[0];
+    const key = s0?.key ?? "value";
+    let maxVal = 1;
+    const vals = spec.data.map((row, idx) => {
+      const v = Math.max(0, readNum(row, key, idx) ?? 0);
+      if (v > maxVal) maxVal = v;
+      return v;
+    });
+    const totalWeeks = Math.max(1, Math.ceil(vals.length / 7));
+    const cellW = Math.max(2, w / totalWeeks);
+    const cellH = Math.max(2, h / 7);
+    vals.forEach((v, idx) => {
+      if (v <= 0) return;
+      const wk = Math.floor(idx / 7);
+      const dow = idx % 7;
+      const stride = v >= maxVal * 0.6 ? 1 : 2;
+      canvas.fillRect(
+        wk * cellW,
+        dow * cellH,
+        (wk + 1) * cellW - 1,
+        (dow + 1) * cellH - 1,
+        stride
+      );
+    });
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Days: ${vals.length} (${totalWeeks} weeks, peak ${formatValue(maxVal, s0?.format ?? "compact")})`
+    ].join("\n");
+  }
+
+  // Slope / Dumbbell / Bubble specialized Cartesian views
+  if ((spec.kind === "slope" || spec.kind === "dumbbell") && spec.data.length > 0 && spec.series[0]) {
+    const s0 = spec.series[0];
+    const startKey = (s0.y0Key ?? "start") as SeriesEncoding<T>["key"];
+    const endKey = s0.key;
+    let lo = Infinity;
+    let hi = -Infinity;
+    const pairs = spec.data.map((row, idx) => {
+      const a = readNum(row, startKey, idx) ?? 0;
+      const b = readNum(row, endKey, idx) ?? 0;
+      if (a < lo) lo = a;
+      if (b < lo) lo = b;
+      if (a > hi) hi = a;
+      if (b > hi) hi = b;
+      return { label: readX(row, spec.x?.field, idx), a, b };
+    });
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo === hi) {
+      lo = (Number.isFinite(lo) ? lo : 0) - 1;
+      hi = lo + 2;
+    }
+    if (spec.kind === "slope") {
+      const x0 = w * 0.12;
+      const x1 = w * 0.88;
+      for (const p of pairs) {
+        const y0 = h - ((p.a - lo) / (hi - lo)) * h;
+        const y1 = h - ((p.b - lo) / (hi - lo)) * h;
+        canvas.drawLine(x0, y0, x1, y1);
+        canvas.fillRect(x0 - 1, y0 - 1, x0 + 1, y0 + 1);
+        canvas.fillRect(x1 - 1, y1 - 1, x1 + 1, y1 + 1);
+      }
+    } else {
+      const rowStep = h / Math.max(1, pairs.length);
+      pairs.forEach((p, idx) => {
+        const py = (idx + 0.5) * rowStep;
+        const x0 = ((p.a - lo) / (hi - lo)) * w;
+        const x1 = ((p.b - lo) / (hi - lo)) * w;
+        canvas.drawLine(x0, py, x1, py);
+        canvas.fillRect(x0 - 1, py - 1, x0 + 1, py + 1);
+        canvas.fillRect(x1 - 1, py - 1, x1 + 1, py + 1);
+      });
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Items: ${pairs.map((p) => p.label).join(" · ")}`
+    ].join("\n");
+  }
+
+  if (spec.kind === "bubble" && spec.data.length > 0 && spec.series[0]) {
+    const s0 = spec.series[0];
+    const xKey = (spec.x?.field ?? "x") as SeriesEncoding<T>["key"];
+    const sizeKey = (s0.sizeKey ?? "size") as SeriesEncoding<T>["key"];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minYV = Infinity;
+    let maxYV = -Infinity;
+    let maxS = 1;
+    const pts = spec.data.map((row, idx) => {
+      const xv = readNum(row, xKey, idx) ?? idx;
+      const yv = readNum(row, s0.key, idx) ?? 0;
+      const sv = Math.max(1, readNum(row, sizeKey, idx) ?? 1);
+      if (xv < minX) minX = xv;
+      if (xv > maxX) maxX = xv;
+      if (yv < minYV) minYV = yv;
+      if (yv > maxYV) maxYV = yv;
+      if (sv > maxS) maxS = sv;
+      return { xv, yv, sv };
+    });
+    if (minX === maxX) {
+      minX -= 1;
+      maxX += 1;
+    }
+    if (minYV === maxYV) {
+      minYV -= 1;
+      maxYV += 1;
+    }
+    for (const pt of pts) {
+      const px = 4 + ((pt.xv - minX) / (maxX - minX)) * (w - 8);
+      const py = 4 + (1 - (pt.yv - minYV) / (maxYV - minYV)) * (h - 8);
+      const r = 1.5 + Math.sqrt(pt.sv / maxS) * 5.5;
+      canvas.strokeCircle(px, py, r);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Bubbles: ${pts.length} points`
+    ].join("\n");
+  }
+
   // Cartesian / Funnel / Heatmap / Bullet / Sparkline
   const n = spec.data.length;
   if (n === 0) {
@@ -336,7 +710,7 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     }
   } else {
     for (const s of spec.series) {
-      if (s.mark === "bar" || s.mark === "area" || s.mark === "bullet") pushY(0);
+      if (s.mark === "bar" || s.mark === "area" || s.mark === "bullet" || s.mark === "lollipop") pushY(0);
       for (let i = 0; i < n; i++) {
         const row = spec.data[i]!;
         if (s.mark === "candlestick" || spec.kind === "candlestick") {
@@ -406,6 +780,19 @@ export function renderBrailleChart<T = Record<string, unknown>>(
           if (val === null) continue;
           const xStart = i * bandStep + bandStep * 0.12 + bIdx * singleW;
           canvas.fillRect(xStart, zeroY, xStart + Math.max(1, singleW - 1), mapY(val));
+        }
+        return;
+      }
+
+      if (s.mark === "lollipop" || spec.kind === "lollipop") {
+        const bandStep = w / Math.max(1, n);
+        for (let i = 0; i < n; i++) {
+          const val = readNum(spec.data[i]!, s.key, i);
+          if (val === null) continue;
+          const cx = (i + 0.5) * bandStep;
+          const py = mapY(val);
+          canvas.drawLine(cx, zeroY, cx, py);
+          canvas.fillRect(cx - 1, py - 1, cx + 1, py + 1);
         }
         return;
       }

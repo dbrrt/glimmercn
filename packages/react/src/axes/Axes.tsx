@@ -65,6 +65,32 @@ export interface ComputedTick {
   readonly label: string;
 }
 
+export function filterTicksByPixelDistance(
+  ticks: readonly ComputedTick[],
+  minGapPx: number
+): readonly ComputedTick[] {
+  if (ticks.length <= 1 || minGapPx <= 0) return ticks;
+  const accepted: ComputedTick[] = [];
+  for (let i = 0; i < ticks.length; i++) {
+    const candidate = ticks[i]!;
+    if (accepted.length === 0) {
+      accepted.push(candidate);
+      continue;
+    }
+    const prev = accepted[accepted.length - 1]!;
+    if (Math.abs(candidate.coord - prev.coord) >= minGapPx) {
+      accepted.push(candidate);
+    } else if (i === ticks.length - 1 && accepted.length >= 2) {
+      // Preserve terminal tick by replacing penultimate tick if safe from the one before it
+      const beforePrev = accepted[accepted.length - 2]!;
+      if (Math.abs(candidate.coord - beforePrev.coord) >= minGapPx) {
+        accepted[accepted.length - 1] = candidate;
+      }
+    }
+  }
+  return accepted;
+}
+
 export function planCollisionFreeTicks(
   ticks: readonly ComputedTick[],
   axisLengthPx: number
@@ -81,18 +107,27 @@ export function planCollisionFreeTicks(
   const avgStep = axisLengthPx / Math.max(1, ticks.length - 1);
 
   if (estLabelPx <= avgStep) {
-    return { visibleTicks: ticks, rotateDegrees: 0 };
+    return {
+      visibleTicks: filterTicksByPixelDistance(ticks, Math.max(20, maxChars * 6.2 + 8)),
+      rotateDegrees: 0
+    };
   }
 
   // If mild overflow and <= 14 categories, tilt -32deg before dropping labels
   if (ticks.length <= 14 && estLabelPx * 0.58 <= avgStep) {
-    return { visibleTicks: ticks, rotateDegrees: -32 };
+    return {
+      visibleTicks: filterTicksByPixelDistance(ticks, 18),
+      rotateDegrees: -32
+    };
   }
 
   // Stride-skip ticks so horizontal labels maintain >= 12px breathing room
   const stride = Math.max(2, Math.ceil(estLabelPx / Math.max(12, avgStep)));
   const filtered = ticks.filter((_, idx) => idx % stride === 0);
-  return { visibleTicks: filtered, rotateDegrees: 0 };
+  return {
+    visibleTicks: filterTicksByPixelDistance(filtered, Math.max(20, maxChars * 6.2 + 8)),
+    rotateDegrees: 0
+  };
 }
 
 export function RenderGrid(props: {
@@ -219,10 +254,8 @@ export function RenderYAxis(props: {
   const isRight = props.orientation === "right";
   const xBase = isRight ? props.plotBox.x + props.plotBox.width : props.plotBox.x;
 
-  // Vertical collision guard (keep >= 16px per tick label)
-  const maxVisible = Math.max(2, Math.floor(props.plotBox.height / 18));
-  const stride = Math.max(1, Math.ceil(props.ticks.length / maxVisible));
-  const visibleTicks = props.ticks.filter((_, i) => i % stride === 0);
+  // Vertical pixel-distance collision guard (keep >= 17px between any two tick labels)
+  const visibleTicks = filterTicksByPixelDistance(props.ticks, 17);
 
   return (
     <g

@@ -541,3 +541,70 @@ function formatCompactNumber(value: number): string {
   if (Number.isInteger(value)) return `${value}`;
   return Number(value.toFixed(2)).toString();
 }
+
+export interface KdeOptions {
+  readonly samples?: number;
+  readonly bandwidth?: number;
+  readonly domain?: readonly [number, number];
+}
+
+export interface KdePoint {
+  readonly x: number;
+  readonly density: number;
+}
+
+/**
+ * Computes a smooth Gaussian Kernel Density Estimate (KDE) using Silverman's
+ * rule-of-thumb bandwidth (`0.9 * min(stdDev, IQR / 1.34) * n^(-1/5)`).
+ */
+export function kernelDensityEstimate(
+  values: readonly (number | null | undefined)[],
+  opts?: KdeOptions
+): KdePoint[] {
+  const clean: number[] = [];
+  for (const v of values) {
+    if (isFiniteNumber(v)) clean.push(v);
+  }
+  if (clean.length === 0) return [];
+  clean.sort((a, b) => a - b);
+
+  const n = clean.length;
+  const minV = clean[0]!;
+  const maxV = clean[n - 1]!;
+  const mean = clean.reduce((s, v) => s + v, 0) / n;
+  const variance = clean.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, n - 1);
+  const stdDev = Math.sqrt(variance);
+  const q1 = quantileSorted(clean, 0.25) ?? minV;
+  const q3 = quantileSorted(clean, 0.75) ?? maxV;
+  const iqrSpread = (q3 - q1) / 1.34;
+
+  const spread =
+    stdDev > 0 && iqrSpread > 0
+      ? Math.min(stdDev, iqrSpread)
+      : stdDev > 0
+        ? stdDev
+        : Math.max(1e-3, (maxV - minV) * 0.25 || 1);
+
+  const bw =
+    opts?.bandwidth && opts.bandwidth > 0
+      ? opts.bandwidth
+      : Math.max(1e-3, 0.9 * spread * n ** -0.2);
+
+  const lo = opts?.domain ? opts.domain[0] : minV - bw * 2.2;
+  const hi = opts?.domain ? opts.domain[1] : maxV + bw * 2.2;
+  const steps = Math.max(8, Math.min(256, opts?.samples ?? 48));
+  const invSqrt2Pi = 1 / Math.sqrt(2 * Math.PI);
+  const denom = n * bw;
+
+  const out: KdePoint[] = [];
+  for (let i = 0; i < steps; i++) {
+    const x = steps === 1 ? (lo + hi) / 2 : lo + ((hi - lo) * i) / (steps - 1);
+    let sum = 0;
+    for (let j = 0; j < n; j++) {
+      const z = (x - clean[j]!) / bw;
+      sum += invSqrt2Pi * Math.exp(-0.5 * z * z);
+    }
+    out.push({ x: roundSig(x), density: sum / denom });
+  }
+  return out;
+}

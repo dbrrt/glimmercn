@@ -5,4 +5,5 @@ export * from "./cartesian/CartesianCharts.js";
 export * from "./radial/RadialCharts.js";
 export * from "./hierarchy/HierarchyCharts.js";
 export * from "./micro/MicroCharts.js";
+export * from "./statistical/StatisticalCharts.js";
 export * from "./spec/Chart.js";

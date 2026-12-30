@@ -18,34 +18,56 @@ export type ChartKind =
   | "donut"
   | "radar"
   | "radialBar"
+  | "gauge"
   | "treemap"
   | "sunburst"
+  | "pack"
+  | "tree"
   | "sankey"
+  | "chord"
   | "funnel"
   | "heatmap"
+  | "calendar"
   | "sparkline"
   | "bullet"
   | "histogram"
   | "boxplot"
+  | "violin"
+  | "ridgeline"
   | "candlestick"
-  | "waterfall";
+  | "waterfall"
+  | "bubble"
+  | "lollipop"
+  | "dumbbell"
+  | "slope";
 
 export type MarkType =
   | "line"
   | "area"
   | "bar"
   | "scatter"
+  | "bubble"
+  | "lollipop"
+  | "dumbbell"
+  | "slope"
   | "pie"
   | "radar"
   | "radialBar"
+  | "gauge"
   | "candlestick"
   | "heatmap"
+  | "calendar"
   | "treemap"
   | "sunburst"
+  | "pack"
+  | "tree"
   | "sankey"
+  | "chord"
   | "funnel"
   | "histogram"
   | "boxplot"
+  | "violin"
+  | "ridgeline"
   | "waterfall"
   | "sparkline"
   | "bullet";
@@ -84,11 +106,17 @@ export interface AxisEncoding<TDatum = Record<string, unknown>> {
 
 export type AccessorFn<TDatum, TOut> = (datum: TDatum, index: number) => TOut;
 
+export interface ChordInput {
+  readonly names: readonly string[];
+  readonly matrix: readonly (readonly number[])[];
+}
+
 export interface SeriesEncoding<TDatum = Record<string, unknown>> {
   readonly id?: string;
   readonly mark: MarkType;
   readonly key: (keyof TDatum & string) | string | AccessorFn<TDatum, number | null>;
   readonly y0Key?: string;
+  readonly sizeKey?: string;
   readonly openKey?: string;
   readonly highKey?: string;
   readonly lowKey?: string;
@@ -96,6 +124,8 @@ export interface SeriesEncoding<TDatum = Record<string, unknown>> {
   readonly categoryKey?: string;
   readonly yField?: string;
   readonly label?: string;
+  readonly startLabel?: string;
+  readonly endLabel?: string;
   readonly unit?: string;
   readonly format?: ValueFormatPreset;
   readonly color?: string;
@@ -110,6 +140,8 @@ export interface SeriesEncoding<TDatum = Record<string, unknown>> {
   readonly fillOpacity?: number;
   readonly showDots?: boolean;
   readonly radius?: number;
+  readonly minRadius?: number;
+  readonly maxRadius?: number;
   readonly bins?: number;
 }
 
@@ -141,6 +173,9 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly data: readonly TDatum[];
   readonly hierarchyRoot?: HierarchyDatum;
   readonly sankey?: SankeyInput;
+  readonly chord?: ChordInput;
+  readonly min?: number;
+  readonly max?: number;
   readonly target?: number;
   readonly ranges?: readonly number[];
   readonly centerLabel?: string;
@@ -362,6 +397,7 @@ function inspectSampleKeys(rows: readonly unknown[]): {
     for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
       keySet.add(k);
       if (typeof v === "number" && Number.isFinite(v)) numSet.add(k);
+      else if (Array.isArray(v) && v.some((x) => typeof x === "number" && Number.isFinite(x))) numSet.add(k);
       else if (typeof v === "string" || v instanceof Date) strSet.add(k);
     }
   }
@@ -416,17 +452,28 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "donut",
     "radar",
     "radialBar",
+    "gauge",
     "treemap",
     "sunburst",
+    "pack",
+    "tree",
     "sankey",
+    "chord",
     "funnel",
     "heatmap",
+    "calendar",
     "sparkline",
     "bullet",
     "histogram",
     "boxplot",
+    "violin",
+    "ridgeline",
     "candlestick",
-    "waterfall"
+    "waterfall",
+    "bubble",
+    "lollipop",
+    "dumbbell",
+    "slope"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -443,8 +490,9 @@ export function validateChartSpec<T = Record<string, unknown>>(
   const dataRows = Array.isArray(spec.data) ? spec.data : [];
   const hasHierarchy = Boolean(spec.hierarchyRoot);
   const hasSankey = Boolean(spec.sankey && spec.sankey.nodes.length > 0);
+  const hasChord = Boolean(spec.chord && spec.chord.names.length > 0);
 
-  if (dataRows.length === 0 && !hasHierarchy && !hasSankey) {
+  if (dataRows.length === 0 && !hasHierarchy && !hasSankey && !hasChord) {
     diagnostics.push({
       code: "GLIMMER_EMPTY_DATA",
       severity: "info",
@@ -452,7 +500,14 @@ export function validateChartSpec<T = Record<string, unknown>>(
       message: "Chart dataset is empty (`data.length === 0`).",
       suggestion: "Provide at least 1 record in `data` to render visual marks."
     });
-  } else if (dataRows.length === 1 && !hasHierarchy && !hasSankey && spec.kind !== "bullet") {
+  } else if (
+    dataRows.length === 1 &&
+    !hasHierarchy &&
+    !hasSankey &&
+    !hasChord &&
+    spec.kind !== "bullet" &&
+    spec.kind !== "gauge"
+  ) {
     diagnostics.push({
       code: "GLIMMER_SINGLE_DATUM",
       severity: "info",
@@ -463,7 +518,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
   }
 
   const seriesList = Array.isArray(spec.series) ? spec.series : [];
-  if (seriesList.length === 0 && dataRows.length > 0 && !hasHierarchy && !hasSankey) {
+  if (seriesList.length === 0 && dataRows.length > 0 && !hasHierarchy && !hasSankey && !hasChord) {
     diagnostics.push({
       code: "GLIMMER_INVALID_SPEC",
       severity: "error",
@@ -679,7 +734,13 @@ function extractNumericValue<T>(
   }
   if (datum && typeof datum === "object") {
     const raw = (datum as Record<string, unknown>)[key];
-    return isFiniteNumber(raw) ? raw : null;
+    if (isFiniteNumber(raw)) return raw;
+    if (Array.isArray(raw)) {
+      const nums = raw.filter((x): x is number => isFiniteNumber(x));
+      if (nums.length > 0) {
+        return nums.reduce((acc, n) => acc + n, 0) / nums.length;
+      }
+    }
   }
   return null;
 }
@@ -707,17 +768,25 @@ export function computeChartDigest<T = Record<string, unknown>>(
   let effectiveXField = spec.x?.field;
 
   if (effectiveRows.length === 0 && spec.hierarchyRoot) {
-    const root = hierarchy(spec.hierarchyRoot).sum((d) => d.value ?? 0);
+    const root = hierarchy(spec.hierarchyRoot).sum((d) => d.value ?? 1);
     effectiveRows = root.leaves().map((leaf) => ({
       name: leaf.data.name,
       value: leaf.value
     }));
     effectiveXField = "name";
     if (effectiveSeries.length === 0) {
+      const hMark: MarkType =
+        spec.kind === "sunburst"
+          ? "sunburst"
+          : spec.kind === "pack"
+            ? "pack"
+            : spec.kind === "tree"
+              ? "tree"
+              : "treemap";
       effectiveSeries = [
         {
           id: "hierarchy-value",
-          mark: spec.kind === "sunburst" ? "sunburst" : "treemap",
+          mark: hMark,
           key: "value",
           label: spec.title ?? "Value"
         }
@@ -739,6 +808,32 @@ export function computeChartDigest<T = Record<string, unknown>>(
         }
       ];
     }
+  } else if (effectiveRows.length === 0 && spec.chord) {
+    const chordRows: Record<string, unknown>[] = [];
+    for (let i = 0; i < spec.chord.matrix.length; i++) {
+      const row = spec.chord.matrix[i] ?? [];
+      for (let j = 0; j < row.length; j++) {
+        const v = row[j] ?? 0;
+        if (v > 0) {
+          chordRows.push({
+            flow: `${spec.chord.names[i] ?? i} → ${spec.chord.names[j] ?? j}`,
+            value: v
+          });
+        }
+      }
+    }
+    effectiveRows = chordRows;
+    effectiveXField = "flow";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [
+        {
+          id: "chord-flow",
+          mark: "chord",
+          key: "value",
+          label: "Relational Flow"
+        }
+      ];
+    }
   }
 
   let status: ChartStatus = "ready";
@@ -746,7 +841,7 @@ export function computeChartDigest<T = Record<string, unknown>>(
     status = "degraded";
   } else if (effectiveRows.length === 0) {
     status = "empty";
-  } else if (effectiveRows.length === 1 && spec.kind !== "bullet") {
+  } else if (effectiveRows.length === 1 && spec.kind !== "bullet" && spec.kind !== "gauge") {
     status = "single-datum";
   }
 
@@ -972,17 +1067,28 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "donut",
           "radar",
           "radialBar",
+          "gauge",
           "treemap",
           "sunburst",
+          "pack",
+          "tree",
           "sankey",
+          "chord",
           "funnel",
           "heatmap",
+          "calendar",
           "sparkline",
           "bullet",
           "histogram",
           "boxplot",
+          "violin",
+          "ridgeline",
           "candlestick",
-          "waterfall"
+          "waterfall",
+          "bubble",
+          "lollipop",
+          "dumbbell",
+          "slope"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1074,13 +1180,67 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     ].join("\n");
   }
 
-  if (spec.kind === "treemap" || spec.kind === "sunburst") {
-    const tag = spec.kind === "sunburst" ? "SunburstChart" : "TreemapChart";
+  if (spec.kind === "treemap" || spec.kind === "sunburst" || spec.kind === "pack" || spec.kind === "tree") {
+    const tag =
+      spec.kind === "sunburst"
+        ? "SunburstChart"
+        : spec.kind === "pack"
+          ? "CirclePackingChart"
+          : spec.kind === "tree"
+            ? "TreeChart"
+            : "TreemapChart";
     return `<${tag} root={hierarchyRoot}${titleProp}${heightProp} />`;
   }
 
   if (spec.kind === "sankey") {
     return `<SankeyChart nodes={sankey.nodes} links={sankey.links}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "chord") {
+    return `<ChordChart names={chord.names} matrix={chord.matrix}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "gauge") {
+    const k = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const tgt = spec.target !== undefined ? ` target={${spec.target}}` : "";
+    return `<GaugeChart data={data} valueField=${JSON.stringify(k)}${tgt}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "calendar") {
+    const dateField = spec.x?.field ?? "date";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<CalendarChart data={data} dateField=${JSON.stringify(dateField)} valueField=${JSON.stringify(valField)}${titleProp} height={190} />`;
+  }
+
+  if (spec.kind === "bubble") {
+    const xField = spec.x?.field ?? "x";
+    const s0 = spec.series[0];
+    const yField = typeof s0?.key === "string" ? s0.key : "y";
+    const sizeField = s0?.sizeKey ?? "size";
+    return `<BubbleChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)} sizeField=${JSON.stringify(sizeField)}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "lollipop") {
+    const catField = spec.x?.field ?? "category";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const layoutAttr = spec.layout ? ` layout=${JSON.stringify(spec.layout)}` : "";
+    return `<LollipopChart data={data} categoryField=${JSON.stringify(catField)} valueField=${JSON.stringify(valField)}${layoutAttr}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "dumbbell" || spec.kind === "slope") {
+    const tag = spec.kind === "slope" ? "SlopeChart" : "DumbbellChart";
+    const catField = spec.x?.field ?? "category";
+    const s0 = spec.series[0];
+    const startField = s0?.y0Key ?? "start";
+    const endField = typeof s0?.key === "string" ? s0.key : "end";
+    return `<${tag} data={data} categoryField=${JSON.stringify(catField)} startField=${JSON.stringify(startField)} endField=${JSON.stringify(endField)}${titleProp}${heightProp} />`;
+  }
+
+  if (spec.kind === "violin" || spec.kind === "ridgeline") {
+    const tag = spec.kind === "ridgeline" ? "RidgelineChart" : "ViolinChart";
+    const catField = spec.x?.field ?? "category";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "values";
+    return `<${tag} data={data} categoryField=${JSON.stringify(catField)} valueField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
   }
 
   if (spec.kind === "sparkline") {

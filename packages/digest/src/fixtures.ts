@@ -397,6 +397,312 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "gauge-slo-health",
+    wave: "Wave 41",
+    category: "Radial & Proportional",
+    title: "Production SLO Attainment Gauge",
+    summary: "Semi-circular KPI GaugeChart with qualitative threshold rim bands, target marker, and tabular readout.",
+    spec: {
+      id: "gauge-slo-health",
+      kind: "gauge",
+      title: "Production Uptime Attainment",
+      min: 0,
+      max: 100,
+      target: 95,
+      ranges: [60, 85, 100],
+      data: [{ metric: "API Availability", attainment: 98.4 }],
+      x: { field: "metric" },
+      series: [{ id: "attainment", mark: "gauge", key: "attainment", unit: "%", format: "number", label: "Attainment" }]
+    }
+  },
+  {
+    id: "bubble-saas-efficiency",
+    wave: "Wave 42",
+    category: "Cartesian",
+    title: "SaaS Rule-of-40 Growth vs Margin Bubbles",
+    summary: "Multivariate BubbleChart encoding growth (X), free-cash-flow margin (Y), ARR scale (area), and segment.",
+    spec: {
+      id: "bubble-saas-efficiency",
+      kind: "bubble",
+      title: "ARR Growth vs FCF Margin (Sized by ARR)",
+      data: [
+        { name: "Core Cloud", growthPct: 38, fcfMargin: 28, arrM: 420, segment: "Platform" },
+        { name: "AI Copilot", growthPct: 84, fcfMargin: 12, arrM: 185, segment: "AI" },
+        { name: "Security Suite", growthPct: 46, fcfMargin: 31, arrM: 290, segment: "Security" },
+        { name: "Edge Runtime", growthPct: 62, fcfMargin: 19, arrM: 140, segment: "Platform" },
+        { name: "Observability", growthPct: 33, fcfMargin: 35, arrM: 355, segment: "Security" },
+        { name: "Vector DB", growthPct: 74, fcfMargin: 8, arrM: 115, segment: "AI" }
+      ],
+      x: { field: "growthPct", label: "YoY Growth %", format: "number" },
+      y: { label: "FCF Margin %", format: "number" },
+      series: [
+        {
+          id: "fcfMargin",
+          mark: "bubble",
+          key: "fcfMargin",
+          sizeKey: "arrM",
+          categoryKey: "segment",
+          label: "FCF Margin %"
+        }
+      ]
+    }
+  },
+  {
+    id: "lollipop-framework-bench",
+    wave: "Wave 43",
+    category: "Cartesian",
+    title: "SSR Render Throughput Lollipop Ranking",
+    summary: "High-data-ink horizontal LollipopChart ranking chart libraries by charts rendered per second.",
+    spec: {
+      id: "lollipop-framework-bench",
+      kind: "lollipop",
+      layout: "horizontal",
+      title: "Headless SSR Throughput (Charts / sec)",
+      data: [
+        { engine: "glimmercn", opsPerSec: 4_850 },
+        { engine: "Hand-tuned SVG", opsPerSec: 4_410 },
+        { engine: "Visx", opsPerSec: 1_920 },
+        { engine: "Nivo", opsPerSec: 1_180 },
+        { engine: "Recharts", opsPerSec: 740 }
+      ],
+      x: { field: "engine" },
+      series: [{ id: "opsPerSec", mark: "lollipop", key: "opsPerSec", format: "integer", label: "Charts / sec" }]
+    }
+  },
+  {
+    id: "dumbbell-latency-migration",
+    wave: "Wave 44",
+    category: "Cartesian",
+    title: "P99 Endpoint Latency Before vs After Migration",
+    summary: "Paired DumbbellChart highlighting latency drops across microservices with delta comparisons.",
+    spec: {
+      id: "dumbbell-latency-migration",
+      kind: "dumbbell",
+      title: "P99 Latency Before vs After Edge Cache (ms)",
+      data: [
+        { service: "Checkout API", beforeMs: 182, afterMs: 54 },
+        { service: "Search Query", beforeMs: 245, afterMs: 78 },
+        { service: "Auth Token", beforeMs: 96, afterMs: 22 },
+        { service: "Catalog Feed", beforeMs: 154, afterMs: 41 },
+        { service: "Billing Sync", beforeMs: 210, afterMs: 89 }
+      ],
+      x: { field: "service" },
+      series: [
+        {
+          id: "afterMs",
+          mark: "dumbbell",
+          key: "afterMs",
+          y0Key: "beforeMs",
+          startLabel: "Legacy Origin",
+          endLabel: "Edge Runtime",
+          format: "duration-ms",
+          label: "P99 Latency"
+        }
+      ]
+    }
+  },
+  {
+    id: "slope-arr-shift",
+    wave: "Wave 45",
+    category: "Cartesian",
+    title: "Two-Period Revenue Share Shift Slopegraph",
+    summary: "Tufte SlopeChart comparing FY24 vs FY26 revenue contribution with relaxed collision-free labels.",
+    spec: {
+      id: "slope-arr-shift",
+      kind: "slope",
+      title: "Revenue Mix Shift: FY 2024 → FY 2026 ($K)",
+      data: [
+        { line: "AI Agents", fy24: 140_000, fy26: 460_000 },
+        { line: "Core Platform", fy24: 380_000, fy26: 510_000 },
+        { line: "Managed Cloud", fy24: 260_000, fy26: 390_000 },
+        { line: "On-Premises", fy24: 295_000, fy26: 185_000 }
+      ],
+      x: { field: "line" },
+      series: [
+        {
+          id: "fy26",
+          mark: "slope",
+          key: "fy26",
+          y0Key: "fy24",
+          startLabel: "FY 2024",
+          endLabel: "FY 2026",
+          format: "currency-compact",
+          label: "ARR"
+        }
+      ]
+    }
+  },
+  {
+    id: "violin-inference-latency",
+    wave: "Wave 46",
+    category: "Statistical & Financial",
+    title: "Token First-Byte Latency Violin Distributions",
+    summary: "Mirrored Gaussian KDE ViolinChart with inner IQR capsule and median dot across deployment tiers.",
+    spec: {
+      id: "violin-inference-latency",
+      kind: "violin",
+      title: "TTFT Distribution by Cluster Tier (ms)",
+      data: [
+        { tier: "H100 NVLink", samples: [18, 21, 22, 24, 25, 26, 28, 30, 32, 37, 42] },
+        { tier: "A100 PCIe", samples: [31, 35, 38, 40, 42, 44, 47, 51, 56, 63, 72] },
+        { tier: "L40S Edge", samples: [42, 48, 53, 55, 58, 61, 65, 70, 79, 91, 108] },
+        { tier: "CPU Fallback", samples: [85, 96, 108, 115, 122, 129, 138, 149, 165, 184] }
+      ],
+      x: { field: "tier" },
+      series: [{ id: "samples", mark: "violin", key: "samples", format: "duration-ms", label: "TTFT (ms)" }]
+    }
+  },
+  {
+    id: "ridgeline-hourly-traffic",
+    wave: "Wave 47",
+    category: "Statistical & Financial",
+    title: "Regional Response Time Joyplot Ridgelines",
+    summary: "Overlapping KDE RidgelineChart comparing latency waveforms across global edge regions.",
+    spec: {
+      id: "ridgeline-hourly-traffic",
+      kind: "ridgeline",
+      title: "Edge Response Density by Region (ms)",
+      data: [
+        { region: "us-east (IAD)", latencies: [11, 13, 14, 15, 16, 18, 19, 22, 25, 31] },
+        { region: "eu-central (FRA)", latencies: [16, 19, 21, 22, 24, 25, 28, 31, 36, 44] },
+        { region: "ap-northeast (NRT)", latencies: [22, 26, 28, 31, 33, 35, 39, 44, 52, 61] },
+        { region: "sa-east (GRU)", latencies: [34, 39, 43, 46, 49, 53, 58, 64, 73, 86] }
+      ],
+      x: { field: "region" },
+      series: [{ id: "latencies", mark: "ridgeline", key: "latencies", format: "duration-ms", label: "Latency" }]
+    }
+  },
+  {
+    id: "pack-module-footprint",
+    wave: "Wave 48",
+    category: "Hierarchical & Flow",
+    title: "Nested Circle Packing Architecture Map",
+    summary: "Hierarchical CirclePackingChart encoding module weights inside concentric package enclosures.",
+    spec: {
+      id: "pack-module-footprint",
+      kind: "pack",
+      title: "Monorepo Module Hierarchy (KB)",
+      data: [],
+      hierarchyRoot: {
+        name: "glimmercn",
+        children: [
+          {
+            name: "primitives",
+            children: [
+              { name: "scales", value: 4.2 },
+              { name: "shapes", value: 5.1 },
+              { name: "oklch", value: 2.8 },
+              { name: "layouts", value: 4.9 }
+            ]
+          },
+          {
+            name: "react",
+            children: [
+              { name: "cartesian", value: 6.4 },
+              { name: "statistical", value: 5.8 },
+              { name: "radial", value: 4.1 },
+              { name: "hierarchy", value: 4.6 }
+            ]
+          },
+          {
+            name: "digest-cli",
+            children: [
+              { name: "digest", value: 3.4 },
+              { name: "braille", value: 2.6 },
+              { name: "mcp", value: 2.1 }
+            ]
+          }
+        ]
+      },
+      series: [{ id: "size", mark: "pack", key: "value", unit: "KB", label: "Bundle KB" }]
+    }
+  },
+  {
+    id: "tree-agent-execution",
+    wave: "Wave 49",
+    category: "Hierarchical & Flow",
+    title: "Multi-Agent Tool Execution Topology Tree",
+    summary: "Horizontal cubic-Bézier node-link TreeChart tracing orchestrator delegation down to leaf tools.",
+    spec: {
+      id: "tree-agent-execution",
+      kind: "tree",
+      title: "Agent Orchestrator Call Topology",
+      data: [],
+      hierarchyRoot: {
+        name: "Planner",
+        children: [
+          {
+            name: "Data Profiler",
+            children: [
+              { name: "SQL Fetch", value: 12 },
+              { name: "Outlier Scan", value: 8 }
+            ]
+          },
+          {
+            name: "Chart Synthesizer",
+            children: [
+              { name: "Spec Validate", value: 6 },
+              { name: "SSR Preview", value: 15 },
+              { name: "TSX Emit", value: 9 }
+            ]
+          }
+        ]
+      },
+      series: [{ id: "calls", mark: "tree", key: "value", label: "Latency (ms)" }]
+    }
+  },
+  {
+    id: "chord-service-mesh",
+    wave: "Wave 50",
+    category: "Hierarchical & Flow",
+    title: "Microservice RPC Traffic Matrix Chord",
+    summary: "Bidirectional ChordChart encoding east-west gRPC call volume between core platform services.",
+    spec: {
+      id: "chord-service-mesh",
+      kind: "chord",
+      title: "Service Mesh East-West RPC Volume (K req/min)",
+      data: [],
+      chord: {
+        names: ["Gateway", "Auth", "Billing", "Inference", "Storage"],
+        matrix: [
+          [0, 42, 18, 64, 12],
+          [14, 0, 9, 22, 6],
+          [6, 11, 0, 8, 19],
+          [28, 15, 4, 0, 52],
+          [8, 4, 12, 38, 0]
+        ]
+      },
+      series: [{ id: "rpc", mark: "chord", key: "value", label: "K req/min" }]
+    }
+  },
+  {
+    id: "calendar-release-velocity",
+    wave: "Wave 51",
+    category: "Micro & Dense",
+    title: "Daily Engineering Commit & Deploy Activity Calendar",
+    summary: "GitHub-style temporal week × weekday CalendarChart with perceptual OKLCH intensity ramp.",
+    spec: {
+      id: "calendar-release-velocity",
+      kind: "calendar",
+      title: "Engineering Commits & Production Releases (12 Weeks)",
+      height: 190,
+      data: Array.from({ length: 84 }, (_, idx) => {
+        const dt = new Date(Date.UTC(2026, 0, 5 + idx));
+        const dow = dt.getUTCDay();
+        const isWeekend = dow === 0 || dow === 6;
+        const commits = isWeekend
+          ? (idx % 3 === 0 ? 3 : 0)
+          : 6 + ((idx * 7 + 3) % 19);
+        return {
+          date: dt.toISOString().slice(0, 10),
+          commits
+        };
+      }),
+      x: { field: "date" },
+      series: [{ id: "commits", mark: "calendar", key: "commits", format: "integer", label: "Commits" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",

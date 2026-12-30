@@ -2,20 +2,31 @@ import React from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  BubbleChart,
   BulletChart,
+  CalendarChart,
   Chart,
+  ChordChart,
+  CirclePackingChart,
   DonutChart,
+  DumbbellChart,
+  GaugeChart,
   Grid,
   Legend,
   LineChart,
   LineSeries,
+  LollipopChart,
   RadarChart,
   ReferenceLine,
+  RidgelineChart,
   SankeyChart,
+  SlopeChart,
   Sparkline,
   StreamingChart,
   Tooltip,
+  TreeChart,
   TreemapChart,
+  ViolinChart,
   XAxis,
   YAxis,
   createTypedChart,
@@ -115,7 +126,7 @@ describe("@glimmercn/react", () => {
     expect(liveStatus.textContent).toBe("");
   });
 
-  it("renders self-healing diagnostic callout on invalid field key and clean empty state on 0 rows", () => {
+  it("renders self-healing diagnostic callout above SVG without native <title> tooltips, bunched Y ticks, or foreignObject legend overlap", () => {
     const diagFixture = getPreviewFixture("diagnostic-self-healing")!;
     const { container } = render(<Chart spec={diagFixture.spec} width={600} height={280} />);
 
@@ -124,6 +135,43 @@ describe("@glimmercn/react", () => {
     const alert = container.querySelector("[data-glimmer-role='diagnostic-banner']")!;
     expect(alert.textContent).toContain("GLIMMER_MISSING_FIELD_KEY");
     expect(alert.textContent).toContain("totalRevenue");
+
+    // 1. Diagnostic banner must NOT be positioned inside the SVG wrapper overlapping the plot
+    const svg = container.querySelector("svg")!;
+    expect(svg.parentElement?.contains(alert)).toBe(false);
+
+    // 2. Zero native <svg><title> elements (prevents OS browser tooltip popup over Glimmer <Tooltip>)
+    expect(svg.querySelector("title")).toBeNull();
+    expect(svg.getAttribute("aria-labelledby")).toBeTruthy();
+
+    // 3. Y-axis tick <g transform="translate(0,y)"> elements must maintain >= 17px vertical pixel separation
+    const yTickGroups = [...svg.querySelectorAll("[data-glimmer-role='y-axis'] g[transform]")];
+    const yCoords = yTickGroups
+      .map((el) => {
+        const m = /translate\(0,([0-9.-]+)\)/.exec(el.getAttribute("transform") ?? "");
+        return m ? Number(m[1]) : NaN;
+      })
+      .filter(Number.isFinite);
+    expect(yCoords.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < yCoords.length; i++) {
+      expect(Math.abs(yCoords[i]! - yCoords[i - 1]!)).toBeGreaterThanOrEqual(16.9);
+    }
+
+    // 4. Legends render in HTML footer outside <svg> (zero <foreignObject> legend overlays)
+    cleanup();
+    const multiSeries = render(
+      <LineChart id="legend-flow-test" data={SAMPLE_METRICS} width={640} height={300}>
+        <XAxis field="month" label="Reporting Month" />
+        <YAxis />
+        <LineSeries field="revenue" label="Revenue" />
+        <LineSeries field="cost" label="Operating Cost" />
+        <Legend />
+      </LineChart>
+    );
+    const legendEl = multiSeries.container.querySelector("[data-glimmer-role='legend']")!;
+    expect(legendEl).not.toBeNull();
+    expect(multiSeries.container.querySelector("svg foreignObject")).toBeNull();
+    expect(multiSeries.container.querySelector("svg")!.contains(legendEl)).toBe(false);
     cleanup();
 
     const empty = render(<LineChart id="empty-test" data={[]} width={500} height={240} />);
@@ -133,6 +181,164 @@ describe("@glimmercn/react", () => {
     expect(empty.container.querySelector("[data-glimmer-role='empty-state']")?.textContent).toContain(
       "No data"
     );
+  });
+
+  it("renders all 11 new chart types (Gauge, Pack, Tree, Chord, Bubble, Lollipop, Dumbbell, Slope, Violin, Ridgeline, Calendar) via TSX and <Chart spec>", () => {
+    const newFixtureIds = [
+      "gauge-slo-health",
+      "bubble-saas-efficiency",
+      "lollipop-framework-bench",
+      "dumbbell-latency-migration",
+      "slope-arr-shift",
+      "violin-inference-latency",
+      "ridgeline-hourly-traffic",
+      "pack-module-footprint",
+      "tree-agent-execution",
+      "chord-service-mesh",
+      "calendar-release-velocity"
+    ] as const;
+
+    for (const fxId of newFixtureIds) {
+      const fx = getPreviewFixture(fxId)!;
+      expect(fx).toBeDefined();
+      const r = render(<Chart spec={fx.spec} width={660} height={330} />);
+      const root = r.container.querySelector("[data-glimmer-chart]")!;
+      expect(root.getAttribute("data-glimmer-status")).toBe("ready");
+      expect(root.getAttribute("data-glimmer-kind")).toBe(fx.spec.kind);
+      expect(r.container.querySelector("svg title")).toBeNull();
+      expect(r.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      cleanup();
+    }
+
+    // Direct TSX component invocations + extractChartSpec roundtrip
+    const directElements: React.ReactElement[] = [
+      <GaugeChart key="gauge" title="Uptime" value={99.2} min={0} max={100} target={95} ranges={[70, 90, 100]} width={480} height={260} />,
+      <CirclePackingChart
+        key="pack"
+        title="Modules"
+        root={{ name: "root", children: [{ name: "core", value: 12 }, { name: "ui", value: 8 }] }}
+        width={480}
+        height={320}
+      />,
+      <TreeChart
+        key="tree"
+        title="Topology"
+        root={{ name: "Agent", children: [{ name: "ToolA" }, { name: "ToolB" }] }}
+        width={520}
+        height={300}
+      />,
+      <ChordChart
+        key="chord"
+        title="RPC"
+        names={["API", "Auth", "DB"]}
+        matrix={[
+          [0, 15, 25],
+          [8, 0, 12],
+          [4, 6, 0]
+        ]}
+        width={520}
+        height={340}
+      />,
+      <BubbleChart
+        key="bubble"
+        title="Efficiency"
+        data={[
+          { name: "A", x: 20, y: 30, size: 120, group: "Core" },
+          { name: "B", x: 45, y: 18, size: 80, group: "AI" }
+        ]}
+        categoryField="group"
+        width={560}
+        height={320}
+      />,
+      <LollipopChart
+        key="lollipop"
+        title="Ranking"
+        layout="horizontal"
+        data={[
+          { engine: "glimmer", score: 98 },
+          { engine: "legacy", score: 54 }
+        ]}
+        categoryField="engine"
+        valueField="score"
+        width={540}
+        height={280}
+      />,
+      <DumbbellChart
+        key="dumbbell"
+        title="Before vs After"
+        data={[
+          { svc: "Auth", before: 120, after: 32 },
+          { svc: "Search", before: 210, after: 68 }
+        ]}
+        categoryField="svc"
+        startField="before"
+        endField="after"
+        width={560}
+        height={280}
+      />,
+      <SlopeChart
+        key="slope"
+        title="FY24 to FY26"
+        data={[
+          { seg: "Cloud", y24: 180, y26: 340 },
+          { seg: "Legacy", y24: 220, y26: 140 }
+        ]}
+        categoryField="seg"
+        startField="y24"
+        endField="y26"
+        width={540}
+        height={300}
+      />,
+      <ViolinChart
+        key="violin"
+        title="TTFT"
+        data={[
+          { tier: "GPU", samples: [14, 16, 18, 19, 21, 25] },
+          { tier: "CPU", samples: [44, 52, 58, 63, 71, 84] }
+        ]}
+        categoryField="tier"
+        valueField="samples"
+        width={560}
+        height={300}
+      />,
+      <RidgelineChart
+        key="ridgeline"
+        title="Regional Density"
+        data={[
+          { region: "US", samples: [11, 13, 15, 16, 18, 22] },
+          { region: "EU", samples: [18, 21, 23, 25, 29, 34] }
+        ]}
+        categoryField="region"
+        valueField="samples"
+        width={560}
+        height={300}
+      />,
+      <CalendarChart
+        key="calendar"
+        title="Commits"
+        data={[
+          { date: "2026-01-05", count: 8 },
+          { date: "2026-01-06", count: 14 },
+          { date: "2026-01-07", count: 5 }
+        ]}
+        dateField="date"
+        valueField="count"
+        width={640}
+        height={180}
+      />
+    ];
+
+    for (const el of directElements) {
+      const r = render(el);
+      const root = r.container.querySelector("[data-glimmer-chart]")!;
+      expect(root.getAttribute("data-glimmer-status")).toBe("ready");
+      expect(r.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      cleanup();
+    }
+
+    expect(extractChartSpec(<GaugeChart value={88} title="SLO" />)?.kind).toBe("gauge");
+    expect(extractChartSpec(<BubbleChart data={[{ x: 1, y: 2, size: 3 }]} />)?.kind).toBe("bubble");
+    expect(extractChartSpec(<CalendarChart data={[{ date: "2026-01-05", value: 4 }]} />)?.kind).toBe("calendar");
   });
 
   it("renders Donut, Radar, Treemap, Sankey, Sparkline, Bullet, and StreamingChart cleanly", () => {

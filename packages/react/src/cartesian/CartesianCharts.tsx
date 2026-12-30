@@ -654,6 +654,7 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
         hasLeftAxis: leftAxisEnc?.hide !== true,
         hasRightAxis: Boolean(rightAxisEnc || hasRightSeries) && rightAxisEnc?.hide !== true,
         hasBottomAxis: xEnc?.hide !== true,
+        hasBottomAxisLabel: Boolean(xEnc?.label),
         maxLeftTickChars: isHorizontalBar ? Math.min(14, maxXChars) : 7,
         maxRightTickChars: 6,
         rotatedBottomTicks: rotatedBottom,
@@ -667,6 +668,7 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
       rightAxisEnc,
       hasRightSeries,
       xEnc?.hide,
+      xEnc?.label,
       isHorizontalBar,
       maxXChars,
       rotatedBottom,
@@ -953,7 +955,17 @@ function StandardCartesianRenderer<TDatum>(props: {
         });
         return { xLabel, px, py, items };
       }}
-      footerSlot={null}
+      footerSlot={(ctx) =>
+        normalized.showLegend && seriesMeta.length > 0 ? (
+          <RenderLegendBar
+            items={seriesMeta.map((s) => ({ id: s.id, label: s.label, color: s.color }))}
+            hiddenSeries={ctx.hiddenSeries}
+            onToggle={ctx.toggleSeries}
+            onHover={ctx.setHighlightedSeriesId}
+            theme={themeTokens}
+          />
+        ) : null
+      }
       htmlOverlaySlot={(ctx) => (
         <>
           {normalized.tooltip ? (
@@ -2203,23 +2215,6 @@ function StandardCartesianRenderer<TDatum>(props: {
               activePoints={activeCrosshairPoints}
               theme={themeTokens}
             />
-
-            {normalized.showLegend && seriesMeta.length > 0 ? (
-              <foreignObject
-                x={0}
-                y={Math.max(0, viewport.height - 26)}
-                width={viewport.width}
-                height={28}
-              >
-                <RenderLegendBar
-                  items={seriesMeta.map((s) => ({ id: s.id, label: s.label, color: s.color }))}
-                  hiddenSeries={ctx.hiddenSeries}
-                  onToggle={ctx.toggleSeries}
-                  onHover={ctx.setHighlightedSeriesId}
-                  theme={themeTokens}
-                />
-              </foreignObject>
-            ) : null}
           </>
         );
       }}

@@ -2,11 +2,16 @@ import React, { useMemo, useState } from "react";
 import {
   accessibleForeground,
   arcPath,
+  chordLayout,
+  chordRibbonPath,
   formatValue,
   hierarchy,
+  isFiniteNumber,
+  packLayout,
   partitionLayout,
   sankeyLayout,
   sankeyLinkPath,
+  treeLayout,
   treemapLayout,
   type SankeyInputLink,
   type SankeyInputNode
@@ -514,6 +519,621 @@ export function SankeyChart(props: SankeyChartProps): React.ReactElement {
                     fontWeight={500}
                   >
                     {node.label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+export function CirclePackingChart(props: HierarchyChartProps): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 360 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const treeData = useMemo(
+    () => resolveHierarchyRoot(props),
+    [props.root, props._specOverride, props.data, props.categoryField, props.valueField, props.title]
+  );
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "pack",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: [],
+        hierarchyRoot: treeData,
+        series: [{ id: "value", mark: "pack", key: "value", label: "Value" }]
+      },
+    [props._specOverride, props.id, props.title, props.description, treeData]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 10, right: 16, bottom: 12, left: 16 } }),
+    [width, height]
+  );
+
+  const rootNode = useMemo(
+    () =>
+      hierarchy(treeData)
+        .sum((d) => (d.children && d.children.length > 0 ? 0 : d.value ?? 1))
+        .sort((a, b) => b.value - a.value),
+    [treeData]
+  );
+
+  const packed = useMemo(
+    () =>
+      packLayout(rootNode, {
+        width: viewport.plotBox.width,
+        height: viewport.plotBox.height,
+        padding: 5
+      }),
+    [rootNode, viewport.plotBox.width, viewport.plotBox.height]
+  );
+
+  const allNodes = packed.descendants().filter((n) => n.depth > 0);
+  const topBranches = packed.children ?? [];
+  const branchMap = new Map(topBranches.map((b, i) => [b, i]));
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="pack"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={allNodes.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          data-glimmer-role="plot-area"
+          data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+        >
+          <g data-glimmer-role="series" data-glimmer-series="pack" data-glimmer-mark="pack">
+            {allNodes.map((node, idx) => {
+              let branch = node;
+              while (branch.parent && branch.parent.depth > 0) {
+                branch = branch.parent;
+              }
+              const branchIdx = branchMap.get(branch) ?? idx;
+              const baseColor =
+                node.data.color ??
+                themeTokens.palette[branchIdx % themeTokens.palette.length] ??
+                "#2563eb";
+              const isLeaf = !node.children || node.children.length === 0;
+              const fg = accessibleForeground(baseColor);
+
+              return (
+                <g
+                  key={`${node.data.name}-${idx}`}
+                  onPointerMove={() =>
+                    ctx.setInteraction({
+                      mode: "hovering",
+                      activeIndex: idx,
+                      focusedSeriesIndex: 0,
+                      activeXLabel: node.data.name,
+                      pointerX: viewport.plotBox.x + node.x,
+                      pointerY: viewport.plotBox.y + node.y,
+                      items: [
+                        {
+                          seriesId: "pack",
+                          label:
+                            node.parent && node.parent.depth > 0
+                              ? `${node.parent.data.name} / ${node.data.name}`
+                              : node.data.name,
+                          color: baseColor,
+                          value: node.value,
+                          formattedValue: formatValue(node.value, "compact")
+                        }
+                      ]
+                    })
+                  }
+                  onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                >
+                  <circle
+                    data-glimmer-role={isLeaf ? "datum" : "pack-group"}
+                    data-glimmer-series="pack"
+                    data-glimmer-index={idx}
+                    data-glimmer-x={node.data.name}
+                    data-glimmer-y={node.value}
+                    cx={Number(node.x.toFixed(2))}
+                    cy={Number(node.y.toFixed(2))}
+                    r={Number(Math.max(1.5, node.r).toFixed(2))}
+                    fill={baseColor}
+                    fillOpacity={isLeaf ? 0.88 : 0.14}
+                    stroke={baseColor}
+                    strokeOpacity={isLeaf ? 1 : 0.55}
+                    strokeWidth={isLeaf ? 1 : 1.25}
+                  />
+                  {isLeaf && node.r >= 18 ? (
+                    <text
+                      x={Number(node.x.toFixed(2))}
+                      y={Number((node.y + (node.r >= 28 ? -2 : 3.5)).toFixed(2))}
+                      textAnchor="middle"
+                      fill={fg}
+                      fontSize={10.5}
+                      fontWeight={600}
+                      pointerEvents="none"
+                    >
+                      {node.data.name.slice(0, Math.max(3, Math.floor((node.r * 1.8) / 6.2)))}
+                    </text>
+                  ) : null}
+                  {isLeaf && node.r >= 28 ? (
+                    <text
+                      x={Number(node.x.toFixed(2))}
+                      y={Number((node.y + 11).toFixed(2))}
+                      textAnchor="middle"
+                      fill={fg}
+                      fillOpacity={0.85}
+                      fontSize={9.5}
+                      pointerEvents="none"
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {formatValue(node.value, "compact")}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+export const PackChart = CirclePackingChart;
+
+export interface TreeChartProps extends HierarchyChartProps {
+  readonly orientation?: "horizontal" | "vertical";
+}
+
+export function TreeChart(props: TreeChartProps): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 360 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+  const orientation =
+    props.orientation ??
+    (props._specOverride?.layout === "vertical" ? "vertical" : "horizontal");
+
+  const treeData = useMemo(
+    () => resolveHierarchyRoot(props),
+    [props.root, props._specOverride, props.data, props.categoryField, props.valueField, props.title]
+  );
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "tree",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        layout: orientation,
+        data: [],
+        hierarchyRoot: treeData,
+        series: [{ id: "value", mark: "tree", key: "value", label: "Nodes" }]
+      },
+    [props._specOverride, props.id, props.title, props.description, orientation, treeData]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        userMargin:
+          orientation === "horizontal"
+            ? { top: 20, right: 112, bottom: 20, left: 96 }
+            : { top: 28, right: 32, bottom: 32, left: 32 }
+      }),
+    [width, height, orientation]
+  );
+
+  const rootNode = useMemo(
+    () => hierarchy(treeData).sum((d) => (d.children && d.children.length > 0 ? 0 : d.value ?? 1)),
+    [treeData]
+  );
+
+  const laidOut = useMemo(
+    () =>
+      treeLayout(rootNode, {
+        width: viewport.plotBox.width,
+        height: viewport.plotBox.height,
+        orientation
+      }),
+    [rootNode, viewport.plotBox.width, viewport.plotBox.height, orientation]
+  );
+
+  const nodes = laidOut.descendants();
+  const links = laidOut.links();
+  const topBranches = laidOut.children ?? [];
+  const branchMap = new Map(topBranches.map((b, i) => [b, i]));
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="tree"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={nodes.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          data-glimmer-role="plot-area"
+          data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+        >
+          {/* Smooth cubic Bezier tree links */}
+          <g data-glimmer-role="tree-links" pointerEvents="none">
+            {links.map((lk, idx) => {
+              const sx = lk.source.x;
+              const sy = lk.source.y;
+              const tx = lk.target.x;
+              const ty = lk.target.y;
+              const d =
+                orientation === "horizontal"
+                  ? `M${sx.toFixed(1)},${sy.toFixed(1)}C${((sx + tx) / 2).toFixed(1)},${sy.toFixed(1)} ${((sx + tx) / 2).toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`
+                  : `M${sx.toFixed(1)},${sy.toFixed(1)}C${sx.toFixed(1)},${((sy + ty) / 2).toFixed(1)} ${tx.toFixed(1)},${((sy + ty) / 2).toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+              return (
+                <path
+                  key={`tl-${idx}`}
+                  d={d}
+                  fill="none"
+                  stroke={themeTokens.axisColor}
+                  strokeWidth={1.5}
+                />
+              );
+            })}
+          </g>
+
+          <g data-glimmer-role="series" data-glimmer-series="tree" data-glimmer-mark="tree">
+            {nodes.map((node, idx) => {
+              let branch = node;
+              while (branch.parent && branch.parent.depth > 0) {
+                branch = branch.parent;
+              }
+              const bIdx = node.depth === 0 ? 0 : (branchMap.get(branch) ?? idx);
+              const color =
+                node.data.color ??
+                themeTokens.palette[bIdx % themeTokens.palette.length] ??
+                "#2563eb";
+              const isLeaf = !node.children || node.children.length === 0;
+
+              const labelX =
+                orientation === "horizontal"
+                  ? isLeaf
+                    ? node.x + 9
+                    : node.x - 9
+                  : node.x;
+              const labelY =
+                orientation === "horizontal"
+                  ? node.y + 3.8
+                  : isLeaf
+                    ? node.y + 16
+                    : node.y - 10;
+              const anchor =
+                orientation === "horizontal"
+                  ? isLeaf
+                    ? "start"
+                    : "end"
+                  : "middle";
+
+              return (
+                <g
+                  key={`tn-${idx}`}
+                  onPointerMove={() =>
+                    ctx.setInteraction({
+                      mode: "hovering",
+                      activeIndex: idx,
+                      focusedSeriesIndex: 0,
+                      activeXLabel: node.data.name,
+                      pointerX: viewport.plotBox.x + node.x,
+                      pointerY: viewport.plotBox.y + node.y,
+                      items: [
+                        {
+                          seriesId: "tree",
+                          label: isLeaf ? "Leaf Value" : `Subtree (${node.children?.length ?? 0} children)`,
+                          color,
+                          value: node.value,
+                          formattedValue: formatValue(node.value, "compact")
+                        }
+                      ]
+                    })
+                  }
+                  onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                >
+                  <circle
+                    data-glimmer-role="datum"
+                    data-glimmer-series="tree"
+                    data-glimmer-index={idx}
+                    data-glimmer-x={node.data.name}
+                    data-glimmer-y={node.value}
+                    cx={Number(node.x.toFixed(2))}
+                    cy={Number(node.y.toFixed(2))}
+                    r={isLeaf ? 4.5 : 5.5}
+                    fill={isLeaf ? color : themeTokens.background}
+                    stroke={color}
+                    strokeWidth={2.2}
+                  />
+                  <text
+                    x={Number(labelX.toFixed(1))}
+                    y={Number(labelY.toFixed(1))}
+                    textAnchor={anchor}
+                    fill={themeTokens.foreground}
+                    fontSize={11}
+                    fontWeight={isLeaf ? 400 : 600}
+                    pointerEvents="none"
+                  >
+                    {node.data.name}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+export interface ChordChartProps {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly names?: readonly string[];
+  readonly matrix?: readonly (readonly number[])[];
+  readonly data?: readonly Record<string, unknown>[];
+  readonly sourceField?: string;
+  readonly targetField?: string;
+  readonly valueField?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<Record<string, unknown>>;
+}
+
+export function ChordChart(props: ChordChartProps): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 380 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const resolvedChord = useMemo(() => {
+    if (props.names && props.matrix) {
+      return { names: props.names, matrix: props.matrix };
+    }
+    if (props._specOverride?.chord) {
+      return props._specOverride.chord;
+    }
+    const rows = props.data ?? props._specOverride?.data ?? [];
+    const srcField = props.sourceField ?? "source";
+    const tgtField = props.targetField ?? "target";
+    const valField =
+      props.valueField ??
+      (typeof props._specOverride?.series[0]?.key === "string"
+        ? props._specOverride.series[0].key
+        : "value");
+
+    const nameList: string[] = [];
+    const idxOf = (name: string) => {
+      let i = nameList.indexOf(name);
+      if (i < 0) {
+        i = nameList.length;
+        nameList.push(name);
+      }
+      return i;
+    };
+
+    for (const r of rows) {
+      if (r[srcField] !== undefined) idxOf(String(r[srcField]));
+      if (r[tgtField] !== undefined) idxOf(String(r[tgtField]));
+    }
+    const n = nameList.length;
+    const mat: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (const r of rows) {
+      const si = nameList.indexOf(String(r[srcField]));
+      const ti = nameList.indexOf(String(r[tgtField]));
+      const rawV = r[valField];
+      if (si >= 0 && ti >= 0 && isFiniteNumber(rawV) && rawV > 0) {
+        mat[si]![ti] = (mat[si]![ti] ?? 0) + rawV;
+      }
+    }
+    return { names: nameList, matrix: mat };
+  }, [
+    props.names,
+    props.matrix,
+    props._specOverride,
+    props.data,
+    props.sourceField,
+    props.targetField,
+    props.valueField
+  ]);
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "chord",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: [],
+        chord: resolvedChord,
+        series: [{ id: "flow", mark: "chord", key: "value", label: "Relational Flow" }]
+      },
+    [props._specOverride, props.id, props.title, props.description, resolvedChord]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 24, right: 44, bottom: 24, left: 44 } }),
+    [width, height]
+  );
+
+  const graph = useMemo(
+    () => chordLayout(resolvedChord.matrix, { padAngle: 0.045 }),
+    [resolvedChord.matrix]
+  );
+
+  const cx = viewport.plotBox.x + viewport.plotBox.width / 2;
+  const cy = viewport.plotBox.y + viewport.plotBox.height / 2;
+  const outerR = Math.max(32, Math.min(viewport.plotBox.width, viewport.plotBox.height) * 0.39);
+  const innerR = Math.max(24, outerR - 13);
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="chord"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={graph.chords.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          data-glimmer-role="plot-area"
+          data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+          transform={`translate(${Number(cx.toFixed(2))},${Number(cy.toFixed(2))})`}
+        >
+          {/* Inner flow ribbons */}
+          <g data-glimmer-role="series" data-glimmer-series="chord-ribbons" data-glimmer-mark="chord">
+            {graph.chords.map((ch, idx) => {
+              const srcName = resolvedChord.names[ch.source.index] ?? `Group ${ch.source.index + 1}`;
+              const tgtName = resolvedChord.names[ch.target.index] ?? `Group ${ch.target.index + 1}`;
+              const srcColor =
+                themeTokens.palette[ch.source.index % themeTokens.palette.length] ?? "#2563eb";
+              const tgtColor =
+                themeTokens.palette[ch.target.index % themeTokens.palette.length] ?? "#0d9488";
+              const isActive = ctx.interaction.activeIndex === idx;
+              const isDimmed = ctx.interaction.mode !== "idle" && !isActive;
+
+              return (
+                <path
+                  key={`ribbon-${idx}`}
+                  data-glimmer-role="datum"
+                  data-glimmer-series="chord-ribbons"
+                  data-glimmer-index={idx}
+                  data-glimmer-x={`${srcName} ↔ ${tgtName}`}
+                  data-glimmer-y={ch.source.value + ch.target.value}
+                  d={chordRibbonPath(ch, innerR - 2.5)}
+                  fill={srcColor}
+                  fillOpacity={isActive ? 0.62 : isDimmed ? 0.14 : 0.34}
+                  stroke={srcColor}
+                  strokeOpacity={isActive ? 0.9 : 0.45}
+                  strokeWidth={1}
+                  style={{ cursor: "pointer" }}
+                  onPointerMove={() =>
+                    ctx.setInteraction({
+                      mode: "hovering",
+                      activeIndex: idx,
+                      focusedSeriesIndex: 0,
+                      activeXLabel: `${srcName} ↔ ${tgtName}`,
+                      pointerX: cx,
+                      pointerY: cy - innerR * 0.25,
+                      items: [
+                        {
+                          seriesId: "src-to-tgt",
+                          label: `${srcName} → ${tgtName}`,
+                          color: srcColor,
+                          value: ch.source.value,
+                          formattedValue: formatValue(ch.source.value, "compact")
+                        },
+                        ...(ch.source.index !== ch.target.index
+                          ? [
+                              {
+                                seriesId: "tgt-to-src",
+                                label: `${tgtName} → ${srcName}`,
+                                color: tgtColor,
+                                value: ch.target.value,
+                                formattedValue: formatValue(ch.target.value, "compact")
+                              }
+                            ]
+                          : [])
+                      ]
+                    })
+                  }
+                  onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                />
+              );
+            })}
+          </g>
+
+          {/* Outer entity arcs & labels */}
+          <g data-glimmer-role="chord-groups">
+            {graph.groups.map((grp) => {
+              const name = resolvedChord.names[grp.index] ?? `Group ${grp.index + 1}`;
+              const color = themeTokens.palette[grp.index % themeTokens.palette.length] ?? "#2563eb";
+              const midAng = (grp.startAngle + grp.endAngle) / 2 - Math.PI / 2;
+              const lx = Math.cos(midAng) * (outerR + 11);
+              const ly = Math.sin(midAng) * (outerR + 11);
+              const anchor = Math.abs(lx) < 8 ? "middle" : lx > 0 ? "start" : "end";
+
+              return (
+                <g key={`grp-${grp.index}`}>
+                  <path
+                    d={arcPath({
+                      innerRadius: innerR,
+                      outerRadius: outerR,
+                      startAngle: grp.startAngle,
+                      endAngle: grp.endAngle
+                    })}
+                    fill={color}
+                  />
+                  <text
+                    x={Number(lx.toFixed(1))}
+                    y={Number((ly + 3.8).toFixed(1))}
+                    textAnchor={anchor}
+                    fill={themeTokens.foreground}
+                    fontSize={11}
+                    fontWeight={600}
+                  >
+                    {name}
                   </text>
                 </g>
               );

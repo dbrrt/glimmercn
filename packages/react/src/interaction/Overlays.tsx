@@ -130,12 +130,12 @@ export function RenderTooltipOverlay(props: {
   const { interaction, viewport, theme } = props.ctx;
   if (interaction.mode === "idle" || interaction.items.length === 0) return null;
 
-  const cardWidth = 188;
+  const cardWidth = 196;
   const flipLeft = interaction.pointerX + cardWidth + 20 > viewport.width;
   const left = flipLeft
     ? Math.max(8, interaction.pointerX - cardWidth - 12)
     : Math.min(Math.max(8, viewport.width - cardWidth - 8), interaction.pointerX + 12);
-  const top = Math.max(8, Math.min(viewport.height - 76, interaction.pointerY - 18));
+  const top = Math.max(8, Math.min(Math.max(8, viewport.height - 84), interaction.pointerY - 18));
 
   return (
     <div
@@ -144,8 +144,8 @@ export function RenderTooltipOverlay(props: {
         position: "absolute",
         left,
         top,
-        minWidth: 152,
-        maxWidth: 240,
+        minWidth: 164,
+        maxWidth: 256,
         padding: "8px 10px",
         borderRadius: 8,
         background: theme.tooltipBg,
@@ -171,15 +171,18 @@ export function RenderTooltipOverlay(props: {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
+              gap: 8,
               fontWeight: 600,
               marginBottom: 4,
               paddingBottom: 3,
               borderBottom: `1px solid ${theme.gridColor}`
             }}
           >
-            <span>{interaction.activeXLabel}</span>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {interaction.activeXLabel}
+            </span>
             {interaction.mode === "pinned" ? (
-              <span style={{ fontSize: 10, opacity: 0.7 }}>Pinned</span>
+              <span style={{ fontSize: 10, opacity: 0.7, flexShrink: 0 }}>Pinned</span>
             ) : null}
           </div>
           {interaction.items.map((item) => (
@@ -189,11 +192,19 @@ export function RenderTooltipOverlay(props: {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: 12,
-                padding: "1px 0"
+                gap: 14,
+                padding: "1.5px 0"
               }}
             >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  minWidth: 0,
+                  overflow: "hidden"
+                }}
+              >
                 <span
                   style={{
                     width: 8,
@@ -204,9 +215,20 @@ export function RenderTooltipOverlay(props: {
                     flexShrink: 0
                   }}
                 />
-                <span style={{ color: theme.mutedForeground }}>{item.label}</span>
+                <span
+                  style={{
+                    color: theme.mutedForeground,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap"
+                  }}
+                >
+                  {item.label}
+                </span>
               </span>
-              <span style={{ fontWeight: 600 }}>{item.formattedValue}</span>
+              <span style={{ fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>
+                {item.formattedValue}
+              </span>
             </div>
           ))}
         </>
@@ -239,8 +261,9 @@ export function RenderLegendBar(props: {
         alignItems: "center",
         justifyContent: "center",
         gap: "6px 14px",
-        padding: "4px 12px 8px 12px",
-        fontSize: 12
+        padding: "4px 12px 10px 12px",
+        fontSize: 12,
+        lineHeight: 1.25
       }}
     >
       {props.items.map((item) => {
@@ -260,13 +283,14 @@ export function RenderLegendBar(props: {
               gap: 6,
               background: "transparent",
               border: "none",
-              padding: "2px 4px",
-              borderRadius: 4,
+              padding: "3px 6px",
+              borderRadius: 5,
               cursor: "pointer",
               color: props.theme.foreground,
-              opacity: hidden ? 0.4 : 1,
+              opacity: hidden ? 0.42 : 1,
               textDecoration: hidden ? "line-through" : "none",
               fontSize: 12,
+              lineHeight: 1.25,
               fontFamily: "inherit"
             }}
           >
@@ -274,9 +298,10 @@ export function RenderLegendBar(props: {
               style={{
                 width: 9,
                 height: 9,
-                borderRadius: 2,
+                borderRadius: 2.5,
                 background: item.color,
-                display: "inline-block"
+                display: "inline-block",
+                flexShrink: 0
               }}
             />
             <span>{item.label}</span>
