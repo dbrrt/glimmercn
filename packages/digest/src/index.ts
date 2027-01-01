@@ -72,7 +72,13 @@ export type ChartKind =
   | "pie3d"
   | "stock"
   | "map"
-  | "gantt";
+  | "gantt"
+  | "beeswarm"
+  | "raincloud"
+  | "icicle"
+  | "waffle"
+  | "unit"
+  | "polarArea";
 
 export type MarkType =
   | "line"
@@ -139,7 +145,13 @@ export type MarkType =
   | "mapline"
   | "flowmap"
   | "geoheatmap"
-  | "gantt";
+  | "gantt"
+  | "beeswarm"
+  | "raincloud"
+  | "icicle"
+  | "waffle"
+  | "unit"
+  | "polarArea";
 
 export type ScaleKind =
   | "linear"
@@ -265,6 +277,8 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly tileShape?: TilemapShape;
   readonly stockFlags?: readonly StockFlagSpec[];
   readonly indicators?: readonly StockIndicatorType[];
+  readonly icicleMode?: "icicle" | "flame";
+  readonly unitVariant?: "pictogram" | "parliament";
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -592,7 +606,13 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "pie3d",
     "stock",
     "map",
-    "gantt"
+    "gantt",
+    "beeswarm",
+    "raincloud",
+    "icicle",
+    "waffle",
+    "unit",
+    "polarArea"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -906,7 +926,9 @@ export function computeChartDigest<T = Record<string, unknown>>(
             ? "pack"
             : spec.kind === "tree"
               ? "tree"
-              : "treemap";
+              : spec.kind === "icicle"
+                ? "icicle"
+                : "treemap";
       effectiveSeries = [
         {
           id: "hierarchy-value",
@@ -1288,7 +1310,13 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "pie3d",
           "stock",
           "map",
-          "gantt"
+          "gantt",
+          "beeswarm",
+          "raincloud",
+          "icicle",
+          "waffle",
+          "unit",
+          "polarArea"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1380,7 +1408,7 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     ].join("\n");
   }
 
-  if (spec.kind === "treemap" || spec.kind === "sunburst" || spec.kind === "pack" || spec.kind === "tree") {
+  if (spec.kind === "treemap" || spec.kind === "sunburst" || spec.kind === "pack" || spec.kind === "tree" || spec.kind === "icicle") {
     const tag =
       spec.kind === "sunburst"
         ? "SunburstChart"
@@ -1388,8 +1416,11 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
           ? "CirclePackingChart"
           : spec.kind === "tree"
             ? "TreeChart"
-            : "TreemapChart";
-    return `<${tag} root={hierarchyRoot}${titleProp}${heightProp} />`;
+            : spec.kind === "icicle"
+              ? "IcicleChart"
+              : "TreemapChart";
+    const modeAttr = spec.kind === "icicle" && spec.icicleMode ? ` mode=${JSON.stringify(spec.icicleMode)}` : "";
+    return `<${tag} root={hierarchyRoot}${modeAttr}${titleProp}${heightProp} />`;
   }
 
   if (spec.kind === "sankey") {
@@ -1436,11 +1467,19 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     return `<${tag} data={data} categoryField=${JSON.stringify(catField)} startField=${JSON.stringify(startField)} endField=${JSON.stringify(endField)}${titleProp}${heightProp} />`;
   }
 
-  if (spec.kind === "violin" || spec.kind === "ridgeline") {
-    const tag = spec.kind === "ridgeline" ? "RidgelineChart" : "ViolinChart";
+  if (spec.kind === "violin" || spec.kind === "ridgeline" || spec.kind === "beeswarm" || spec.kind === "raincloud") {
+    const tag =
+      spec.kind === "ridgeline"
+        ? "RidgelineChart"
+        : spec.kind === "beeswarm"
+          ? "BeeswarmChart"
+          : spec.kind === "raincloud"
+            ? "RaincloudChart"
+            : "ViolinChart";
     const catField = spec.x?.field ?? "category";
     const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "values";
-    return `<${tag} data={data} categoryField=${JSON.stringify(catField)} valueField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
+    const layoutAttr = spec.layout ? ` layout=${JSON.stringify(spec.layout)}` : "";
+    return `<${tag} data={data} categoryField=${JSON.stringify(catField)} valueField=${JSON.stringify(valField)}${layoutAttr}${titleProp}${heightProp} />`;
   }
 
   if (spec.kind === "sparkline") {
@@ -1512,6 +1551,22 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
   }
   if (spec.kind === "pictorial") {
     return `<PictorialChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "waffle") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<WaffleChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "unit") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const varAttr = spec.unitVariant ? ` variant=${JSON.stringify(spec.unitVariant)}` : "";
+    return `<UnitChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${varAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "polarArea") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<PolarAreaChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
   }
   if (spec.kind === "bar3d") {
     return `<Bar3DChart data={data}${titleProp}${heightProp} />`;

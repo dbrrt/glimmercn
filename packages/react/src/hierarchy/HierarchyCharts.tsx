@@ -1144,3 +1144,283 @@ export function ChordChart(props: ChordChartProps): React.ReactElement {
     </ChartRoot>
   );
 }
+
+/* ============================================================================
+ * 7. IcicleChart (plus Flame Graph mode via mode="flame" / bottom-up)
+ * ========================================================================== */
+
+export interface IcicleChartProps extends HierarchyChartProps {
+  readonly mode?: "icicle" | "flame";
+  readonly orientation?: "top-down" | "bottom-up";
+  readonly padding?: number;
+}
+
+const FLAME_PALETTE = [
+  "#f59e0b",
+  "#f97316",
+  "#ef4444",
+  "#fb923c",
+  "#fbbf24",
+  "#ea580c",
+  "#dc2626",
+  "#d97706"
+] as const;
+
+export function IcicleChart(props: IcicleChartProps): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 360 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const mode = props.mode ?? props._specOverride?.icicleMode ?? "icicle";
+  const orientation = props.orientation ?? (mode === "flame" ? "bottom-up" : "top-down");
+  const isFlame = mode === "flame" || orientation === "bottom-up";
+  const padding = props.padding ?? 2;
+
+  const treeData = useMemo(() => resolveHierarchyRoot(props), [
+    props.root,
+    props._specOverride,
+    props.data,
+    props.categoryField,
+    props.valueField,
+    props.title
+  ]);
+
+  const [zoomPath, setZoomPath] = useState<readonly number[]>([]);
+
+  const activeSubtree = useMemo(() => {
+    let curr: HierarchyDatum = treeData;
+    for (const childIdx of zoomPath) {
+      const next = curr.children?.[childIdx];
+      if (!next) break;
+      curr = next;
+    }
+    return curr;
+  }, [treeData, zoomPath]);
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "icicle",
+        icicleMode: mode,
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: [],
+        hierarchyRoot: treeData,
+        series: [{ id: "value", mark: "icicle", key: "value", label: "Value" }]
+      },
+    [props._specOverride, props.id, mode, props.title, props.description, treeData]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"), [
+    props.theme,
+    spec.theme
+  ]);
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        userMargin: { top: zoomPath.length > 0 ? 28 : 10, right: 12, bottom: 12, left: 12 }
+      }),
+    [width, height, zoomPath.length]
+  );
+
+  const rootNode = useMemo(
+    () =>
+      hierarchy(activeSubtree)
+        .sum((d) => (d.children && d.children.length > 0 ? 0 : d.value ?? 0))
+        .sort((a, b) => b.value - a.value),
+    [activeSubtree]
+  );
+
+  const laidOut = useMemo(
+    () =>
+      partitionLayout(rootNode, {
+        size: [viewport.plotBox.width, viewport.plotBox.height],
+        padding
+      }),
+    [rootNode, viewport.plotBox.width, viewport.plotBox.height, padding]
+  );
+
+  const nodes = laidOut.descendants();
+  const topBranches = laidOut.children ?? [];
+  const branchIndexMap = new Map(topBranches.map((b, i) => [b, i]));
+  const totalValue = Math.max(1e-9, laidOut.value);
+  const activeTheme = props.theme ?? spec.theme ?? "auto";
+  const useFlamePalette = isFlame && activeTheme !== "high-contrast" && activeTheme !== "cvd-safe";
+  const palette = useFlamePalette ? FLAME_PALETTE : themeTokens.palette;
+
+  const findZoomPathForNode = (target: typeof nodes[number]): number[] => {
+    const chain: typeof nodes[number][] = [];
+    let cur: typeof nodes[number] | null = target;
+    while (cur && cur.parent) {
+      chain.unshift(cur);
+      cur = cur.parent;
+    }
+    const added: number[] = [];
+    let datumCursor: HierarchyDatum = activeSubtree;
+    for (const step of chain) {
+      const idx = datumCursor.children?.findIndex((c) => c === step.data) ?? -1;
+      if (idx < 0) break;
+      added.push(idx);
+      datumCursor = datumCursor.children![idx]!;
+    }
+    return [...zoomPath, ...added];
+  };
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="icicle"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={nodes.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          data-glimmer-role="plot-area"
+          data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+        >
+          {zoomPath.length > 0 ? (
+            <g
+              style={{ cursor: "pointer" }}
+              onClick={() => setZoomPath((prev) => prev.slice(0, -1))}
+            >
+              <rect
+                x={0}
+                y={-22}
+                width={150}
+                height={18}
+                rx={4}
+                fill={themeTokens.gridColor}
+              />
+              <text
+                x={8}
+                y={-9}
+                fontSize={10.5}
+                fontWeight={600}
+                fill={themeTokens.foreground}
+              >
+                {`← Back (${activeSubtree.name})`}
+              </text>
+            </g>
+          ) : null}
+
+          <g data-glimmer-role="series" data-glimmer-series="icicle" data-glimmer-mark="icicle">
+            {nodes.map((node, idx) => {
+              let ancestor = node;
+              while (ancestor.parent && ancestor.parent.depth > 0) {
+                ancestor = ancestor.parent;
+              }
+              const colorIdx =
+                node.depth === 0
+                  ? 0
+                  : isFlame
+                    ? (idx + node.depth) % palette.length
+                    : (branchIndexMap.get(ancestor) ?? idx);
+              const fill =
+                node.data.color ??
+                (node.depth === 0 && !isFlame
+                  ? themeTokens.gridColor
+                  : (palette[colorIdx % palette.length] ?? "#2563eb"));
+              const fg = accessibleForeground(fill);
+              const w = Math.max(0, node.x1 - node.x0);
+              const h = Math.max(0, node.y1 - node.y0);
+              if (w < 0.8 || h < 0.8) return null;
+
+              const yTop = isFlame ? viewport.plotBox.height - node.y1 : node.y0;
+              const pct = ((node.value / totalValue) * 100).toFixed(1);
+
+              const breadcrumb: string[] = [];
+              let p: typeof node | null = node;
+              while (p) {
+                breadcrumb.unshift(p.data.name);
+                p = p.parent;
+              }
+
+              return (
+                <g
+                  key={`${node.data.name}-${node.depth}-${idx}`}
+                  style={{ cursor: node.children && node.children.length > 0 ? "pointer" : "default" }}
+                  onClick={() => {
+                    if (node.depth === 0 && zoomPath.length > 0) {
+                      setZoomPath((prev) => prev.slice(0, -1));
+                    } else if (node.children && node.children.length > 0) {
+                      setZoomPath(findZoomPathForNode(node));
+                    }
+                  }}
+                  onPointerMove={() =>
+                    ctx.setInteraction({
+                      mode: "hovering",
+                      activeIndex: idx,
+                      focusedSeriesIndex: 0,
+                      activeXLabel: breadcrumb.join(" / "),
+                      pointerX: viewport.plotBox.x + node.x0 + w / 2,
+                      pointerY: viewport.plotBox.y + yTop + h / 2,
+                      items: [
+                        {
+                          seriesId: "icicle",
+                          label: node.data.name,
+                          color: fill,
+                          value: node.value,
+                          formattedValue: `${formatValue(node.value, "compact")} (${pct}%)`
+                        }
+                      ]
+                    })
+                  }
+                  onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                >
+                  <rect
+                    data-glimmer-role="datum"
+                    data-glimmer-series="icicle"
+                    data-glimmer-index={idx}
+                    data-glimmer-x={node.data.name}
+                    data-glimmer-y={node.value}
+                    x={Number(node.x0.toFixed(2))}
+                    y={Number(yTop.toFixed(2))}
+                    width={Number(w.toFixed(2))}
+                    height={Number(h.toFixed(2))}
+                    rx={2.5}
+                    fill={fill}
+                    stroke={themeTokens.background}
+                    strokeWidth={0.8}
+                  />
+                  {w >= 38 && h >= 16 ? (
+                    <text
+                      x={Number((node.x0 + 5).toFixed(2))}
+                      y={Number((yTop + Math.min(14, h * 0.65)).toFixed(2))}
+                      fill={fg}
+                      fontSize={10.5}
+                      fontWeight={600}
+                      pointerEvents="none"
+                    >
+                      {w >= 86
+                        ? `${node.data.name.slice(0, Math.max(3, Math.floor((w - 46) / 6.2)))} (${pct}%)`
+                        : node.data.name.slice(0, Math.max(2, Math.floor((w - 8) / 6.2)))}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+export function FlameChart(props: Omit<IcicleChartProps, "mode">): React.ReactElement {
+  return <IcicleChart {...props} mode="flame" />;
+}

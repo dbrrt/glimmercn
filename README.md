@@ -144,9 +144,9 @@ Storybook opens at <http://localhost:6006>. `@glimmercn/react` supports React 18
 | Family | Components |
 | --- | --- |
 | Cartesian | `LineChart` `AreaChart` `BarChart` `ScatterChart` `BubbleChart` `LollipopChart` `DumbbellChart` `SlopeChart` `ComposedChart` |
-| Statistical and financial | `HistogramChart` `BoxPlotChart` `ViolinChart` `RidgelineChart` `CalendarChart` `CandlestickChart` `WaterfallChart` `HeatmapChart` |
-| Radial and proportional | `PieChart` `DonutChart` `GaugeChart` `RadarChart` `RadialBarChart` `FunnelChart` |
-| Hierarchy and flow | `TreemapChart` `SunburstChart` `CirclePackingChart` `TreeChart` `SankeyChart` `ChordChart` |
+| Statistical and financial | `HistogramChart` `BoxPlotChart` `ViolinChart` `RidgelineChart` `BeeswarmChart` `RaincloudChart` `CalendarChart` `CandlestickChart` `WaterfallChart` `HeatmapChart` |
+| Radial and proportional | `PieChart` `DonutChart` `PolarAreaChart` `WaffleChart` `UnitChart` `GaugeChart` `RadarChart` `RadialBarChart` `FunnelChart` |
+| Hierarchy and flow | `TreemapChart` `SunburstChart` `IcicleChart` `FlameChart` `CirclePackingChart` `TreeChart` `SankeyChart` `ChordChart` |
 | Micro and multi-chart | `Sparkline` `BulletChart` `FacetGrid` `DashboardGrid` |
 | Spec-driven | `Chart` `StreamingChart` |
 

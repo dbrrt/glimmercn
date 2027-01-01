@@ -25,12 +25,15 @@ import {
   FunnelChart,
   GaugeChart,
   PieChart,
+  PolarAreaChart,
   RadarChart,
   RadialBarChart
 } from "../radial/RadialCharts.js";
 import {
   ChordChart,
   CirclePackingChart,
+  FlameChart,
+  IcicleChart,
   SankeyChart,
   SunburstChart,
   TreeChart,
@@ -38,10 +41,12 @@ import {
 } from "../hierarchy/HierarchyCharts.js";
 import { BulletChart, Sparkline } from "../micro/MicroCharts.js";
 import {
+  BeeswarmChart,
   BubbleChart,
   CalendarChart,
   DumbbellChart,
   LollipopChart,
+  RaincloudChart,
   RidgelineChart,
   SlopeChart,
   ViolinChart
@@ -69,8 +74,10 @@ import {
   PictorialChart,
   Pie3DChart,
   PyramidChart,
+  UnitChart,
   VariablePieChart,
   VennChart,
+  WaffleChart,
   WordCloudChart
 } from "../core/ProportionalAndGraphCharts.js";
 import {
@@ -113,6 +120,9 @@ export function Chart<TDatum = Record<string, unknown>>(
   }
   if (spec.kind === "donut") {
     return <DonutChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "polarArea") {
+    return <PolarAreaChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
   if (spec.kind === "radar") {
     return <RadarChart data={spec.data} _specOverride={spec} {...sizeProps} />;
@@ -174,6 +184,14 @@ export function Chart<TDatum = Record<string, unknown>>(
       />
     );
   }
+  if (spec.kind === "icicle") {
+    return (
+      <IcicleChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
   if (spec.kind === "bubble") {
     return <BubbleChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
@@ -191,6 +209,12 @@ export function Chart<TDatum = Record<string, unknown>>(
   }
   if (spec.kind === "ridgeline") {
     return <RidgelineChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "beeswarm") {
+    return <BeeswarmChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "raincloud") {
+    return <RaincloudChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
   if (spec.kind === "calendar") {
     return <CalendarChart data={spec.data} _specOverride={spec} {...sizeProps} />;
@@ -362,6 +386,24 @@ export function Chart<TDatum = Record<string, unknown>>(
       />
     );
   }
+  if (spec.kind === "waffle") {
+    return (
+      <WaffleChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "unit") {
+    return (
+      <UnitChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
   if (spec.kind === "packedBubble") {
     return (
       <PackedBubbleChart
@@ -451,16 +493,33 @@ export function extractChartSpec(
   const title = typeof p.title === "string" ? p.title : undefined;
   const id = typeof p.id === "string" ? p.id : undefined;
 
-  if (element.type === PieChart || element.type === DonutChart) {
-    const cat = typeof p.categoryField === "string" ? p.categoryField : "name";
-    const val = typeof p.valueField === "string" ? p.valueField : "value";
+  if (element.type === PieChart || element.type === DonutChart || element.type === PolarAreaChart) {
+    const firstRow = data[0];
+    const cat =
+      typeof p.categoryField === "string"
+        ? p.categoryField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name")
+          : "name";
+    const val =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value")
+          : "value";
+    const kind =
+      element.type === DonutChart
+        ? "donut"
+        : element.type === PolarAreaChart
+          ? "polarArea"
+          : "pie";
     return {
       ...(id ? { id } : {}),
-      kind: element.type === DonutChart ? "donut" : "pie",
+      kind,
       ...(title ? { title } : {}),
       data,
       x: { field: cat },
-      series: [{ id: val, mark: "pie", key: val, categoryKey: cat }]
+      series: [{ id: val, mark: kind === "polarArea" ? "polarArea" : "pie", key: val, categoryKey: cat }]
     };
   }
 
@@ -536,17 +595,64 @@ export function extractChartSpec(
     };
   }
 
-  if (element.type === ViolinChart || element.type === RidgelineChart) {
-    const cat = typeof p.categoryField === "string" ? p.categoryField : "category";
-    const val = typeof p.valueField === "string" ? p.valueField : "values";
-    const kind = element.type === ViolinChart ? "violin" : "ridgeline";
+  if (
+    element.type === ViolinChart ||
+    element.type === RidgelineChart ||
+    element.type === BeeswarmChart ||
+    element.type === RaincloudChart
+  ) {
+    const firstRow = data[0];
+    const cat =
+      typeof p.categoryField === "string"
+        ? p.categoryField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "category")
+          : "category";
+    const val =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : firstRow
+          ? (Object.keys(firstRow).find(
+              (k) => k !== cat && (typeof firstRow[k] === "number" || Array.isArray(firstRow[k]))
+            ) ?? "values")
+          : "values";
+    const kind =
+      element.type === ViolinChart
+        ? "violin"
+        : element.type === RidgelineChart
+          ? "ridgeline"
+          : element.type === BeeswarmChart
+            ? "beeswarm"
+            : "raincloud";
     return {
       ...(id ? { id } : {}),
       kind,
       ...(title ? { title } : {}),
+      ...(p.layout === "horizontal" || p.layout === "vertical" ? { layout: p.layout } : {}),
       data,
       x: { field: cat },
       series: [{ id: val, mark: kind, key: val }]
+    };
+  }
+
+  if (element.type === IcicleChart || element.type === FlameChart) {
+    const icicleMode: "icicle" | "flame" =
+      element.type === FlameChart
+        ? "flame"
+        : p.mode === "flame"
+          ? "flame"
+          : "icicle";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    const catField = typeof p.categoryField === "string" ? p.categoryField : "name";
+    const hierarchyRoot = p.root as ChartSpec["hierarchyRoot"] | undefined;
+    return {
+      ...(id ? { id } : {}),
+      kind: "icicle",
+      icicleMode,
+      ...(title ? { title } : {}),
+      data: hierarchyRoot ? [] : data,
+      ...(hierarchyRoot ? { hierarchyRoot } : { x: { field: catField } }),
+      series: [{ id: valField, mark: "icicle", key: valField }]
     };
   }
 
@@ -715,6 +821,33 @@ export function extractChartSpec(
     };
   }
 
+  if (element.type === UnitChart) {
+    const firstRow = data[0];
+    const cat =
+      typeof p.categoryField === "string"
+        ? p.categoryField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name")
+          : "name";
+    const val =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value")
+          : "value";
+    const unitVariant =
+      p.variant === "parliament" || p.variant === "pictogram" ? p.variant : "pictogram";
+    return {
+      ...(id ? { id } : {}),
+      kind: "unit",
+      unitVariant,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: cat },
+      series: [{ id: val, mark: "unit", key: val, categoryKey: cat }]
+    };
+  }
+
   const coreSimpleKinds = new Map<unknown, ChartSpec["kind"]>([
     [StreamgraphChart, "streamgraph"],
     [RangeAreaChart, "rangeArea"],
@@ -733,6 +866,7 @@ export function extractChartSpec(
     [Pie3DChart, "pie3d"],
     [WordCloudChart, "wordCloud"],
     [PictorialChart, "pictorial"],
+    [WaffleChart, "waffle"],
     [PackedBubbleChart, "packedBubble"]
   ]);
 

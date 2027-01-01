@@ -15,6 +15,7 @@ import {
   isFiniteNumber,
   kernelDensityEstimate,
   packLayout,
+  partitionLayout,
   pieLayout,
   sankeyLayout,
   stackLayout,
@@ -236,6 +237,70 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    ${legend}`
+    ].join("\n");
+  }
+
+  // Polar Area (Nightingale Rose)
+  if (spec.kind === "polarArea") {
+    const cx = w / 2;
+    const cy = h / 2;
+    const rOuter = Math.min(w, h) * 0.45;
+    const s0 = spec.series[0];
+    const key = s0?.key ?? "value";
+    const catField = s0?.categoryKey ?? spec.x?.field ?? "name";
+    const items = spec.data.map((d, i) => ({
+      label: readX(d, catField, i),
+      val: Math.max(0, readNum(d, key, i) ?? 0)
+    }));
+    const maxV = Math.max(1e-9, ...items.map((it) => it.val));
+    const stepAng = items.length > 0 ? (Math.PI * 2) / items.length : Math.PI * 2;
+    canvas.strokeCircle(cx, cy, rOuter);
+    items.forEach((it, idx) => {
+      const a0 = idx * stepAng - Math.PI / 2;
+      const a1 = (idx + 1) * stepAng - Math.PI / 2;
+      const rad = Math.max(2, (it.val / maxV) * rOuter);
+      const steps = Math.max(6, Math.ceil(stepAng * 18));
+      for (let r = 1; r <= rad; r += (idx % 2) + 1) {
+        for (let s = 0; s <= steps; s++) {
+          const ang = a0 + ((a1 - a0) * s) / steps;
+          canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+        }
+      }
+      canvas.drawLine(cx, cy, cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad);
+    });
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${items.slice(0, 6).map((it) => `${it.label}: ${formatValue(it.val, "compact")}`).join("  ·  ")}`
+    ].join("\n");
+  }
+
+  // Icicle / Flame Graph
+  if (spec.kind === "icicle" && spec.hierarchyRoot) {
+    const root = hierarchy(spec.hierarchyRoot)
+      .sum((d) => (d.children && d.children.length > 0 ? 0 : d.value ?? 0))
+      .sort((a, b) => b.value - a.value);
+    const part = partitionLayout(root, { size: [w, h], padding: 1 });
+    const isFlame = spec.icicleMode === "flame";
+    for (const node of part.descendants()) {
+      const yTop = isFlame ? h - node.y1 : node.y0;
+      const yBot = isFlame ? h - node.y0 : node.y1;
+      canvas.strokeRect(node.x0, yTop, node.x1, yBot);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const topChildren = (part.children ?? [])
+      .slice(0, 5)
+      .map((c) => `${c.data.name} (${formatValue(c.value, "compact")})`)
+      .join(" · ");
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${isFlame ? "Flame" : "Icicle"} branches: ${topChildren}`
     ].join("\n");
   }
 
@@ -466,8 +531,13 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
-  // Violin & Ridgeline KDE Distributions
-  if (spec.kind === "violin" || spec.kind === "ridgeline") {
+  // Violin, Ridgeline, Beeswarm, and Raincloud Distributions
+  if (
+    spec.kind === "violin" ||
+    spec.kind === "ridgeline" ||
+    spec.kind === "beeswarm" ||
+    spec.kind === "raincloud"
+  ) {
     const catField = spec.x?.field ?? "category";
     const valKey = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "values";
     const groups = new Map<string, number[]>();
@@ -519,6 +589,39 @@ export function renderBrailleChart<T = Record<string, unknown>>(
           canvas.drawLine(cx - dx0, y0, cx - dx1, y1);
           canvas.drawLine(cx + dx0, y0, cx + dx1, y1);
         }
+      });
+    } else if (spec.kind === "beeswarm" && entries.length > 0) {
+      const bandW = w / entries.length;
+      entries.forEach(([, vals], idx) => {
+        const cx = (idx + 0.5) * bandW;
+        const sorted = [...vals].sort((a, b) => a - b);
+        sorted.forEach((v, pIdx) => {
+          const py = h - ((v - gMin) / (gMax - gMin)) * h;
+          const offset = ((pIdx % 5) - 2) * Math.min(2.5, bandW * 0.14);
+          canvas.fillRect(cx + offset - 1, py - 1, cx + offset + 1, py + 1);
+        });
+      });
+    } else if (spec.kind === "raincloud" && entries.length > 0) {
+      const rowStep = h / Math.max(1, entries.length);
+      entries.forEach(([, vals], idx) => {
+        const kde = kernelDensityEstimate(vals, { samples: 28, domain: [gMin, gMax] });
+        const maxD = Math.max(1e-9, ...kde.map((p) => p.density));
+        const baseY = (idx + 0.55) * rowStep;
+        const peakH = rowStep * 0.44;
+        for (let k = 0; k < kde.length - 1; k++) {
+          const p0 = kde[k]!;
+          const p1 = kde[k + 1]!;
+          const x0 = ((p0.x - gMin) / (gMax - gMin)) * w;
+          const x1 = ((p1.x - gMin) / (gMax - gMin)) * w;
+          const y0 = baseY - (p0.density / maxD) * peakH;
+          const y1 = baseY - (p1.density / maxD) * peakH;
+          canvas.drawLine(x0, y0, x1, y1);
+        }
+        vals.forEach((v, pIdx) => {
+          const px = ((v - gMin) / (gMax - gMin)) * w;
+          const py = baseY + 2 + (pIdx % 3);
+          canvas.setPixel(px, py);
+        });
       });
     } else if (entries.length > 0) {
       const rowStep = h / Math.max(1, entries.length);
@@ -905,6 +1008,68 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    Top terms: ${placed.slice(0, 5).map((p) => p.text).join(", ")}`
+    ].join("\n");
+  }
+
+  // Waffle & Unit (Pictogram / Parliament)
+  if ((spec.kind === "waffle" || spec.kind === "unit") && spec.data.length > 0) {
+    const s0 = spec.series[0];
+    const key = s0?.key ?? "value";
+    const catField = s0?.categoryKey ?? spec.x?.field ?? "name";
+    const items = spec.data.map((r, i) => ({
+      label: readX(r, catField, i),
+      val: Math.max(0, readNum(r, key, i) ?? 0)
+    }));
+    const sum = Math.max(1e-9, items.reduce((a, b) => a + b.val, 0));
+
+    if (spec.kind === "unit" && spec.unitVariant === "parliament") {
+      const cx = w / 2;
+      const cy = h * 0.88;
+      const outerR = Math.min(w * 0.45, h * 0.78);
+      const innerR = outerR * 0.38;
+      for (let row = 0; row < 4; row++) {
+        const rad = innerR + ((outerR - innerR) * row) / 3;
+        const nSeats = 10 + row * 4;
+        for (let s = 0; s < nSeats; s++) {
+          const ang = Math.PI * (1 - s / Math.max(1, nSeats - 1));
+          canvas.fillRect(
+            cx + Math.cos(ang) * rad - 1,
+            cy - Math.sin(ang) * rad - 1,
+            cx + Math.cos(ang) * rad + 1,
+            cy - Math.sin(ang) * rad + 1
+          );
+        }
+      }
+    } else {
+      const gridCols = 10;
+      const gridRows = 10;
+      const cellW = w / gridCols;
+      const cellH = h / gridRows;
+      let cellIdx = 0;
+      items.forEach((it, catIdx) => {
+        const count = Math.round((it.val / sum) * 100);
+        for (let k = 0; k < count && cellIdx < 100; k++, cellIdx++) {
+          const r = Math.floor(cellIdx / gridCols);
+          const c = cellIdx % gridCols;
+          const x0 = c * cellW + 1;
+          const y0 = r * cellH + 1;
+          const x1 = (c + 1) * cellW - 2;
+          const y1 = (r + 1) * cellH - 2;
+          if (catIdx % 2 === 0) {
+            canvas.fillRect(x0, y0, x1, y1);
+          } else {
+            canvas.strokeRect(x0, y0, x1, y1);
+          }
+        }
+      });
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${items.slice(0, 5).map((it) => `${it.label}: ${((it.val / sum) * 100).toFixed(0)}%`).join(" · ")}`
     ].join("\n");
   }
 

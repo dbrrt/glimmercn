@@ -12,6 +12,7 @@ import {
   type GraphLinkInput,
   type GraphNodeInput,
   type OrgNodeInput,
+  type ValueFormatPreset,
   type VennSetInput
 } from "@glimmercn/primitives";
 import {
@@ -22,6 +23,7 @@ import {
 } from "@glimmercn/digest";
 import {
   ChartRoot,
+  IDLE_INTERACTION,
   resolveThemeTokens,
   solveAutoMargins
 } from "../context/ChartContext.js";
@@ -1325,5 +1327,548 @@ export function DrilldownChart(props: {
         {...(props.theme ? { theme: props.theme } : {})}
       />
     </div>
+  );
+}
+
+function apportionUnits(
+  items: readonly { readonly label: string; readonly value: number; readonly color: string }[],
+  totalUnits: number
+): number[] {
+  if (items.length === 0 || totalUnits <= 0) return items.map(() => 0);
+  const sum = items.reduce((acc, it) => acc + Math.max(0, it.value), 0);
+  if (sum <= 0) return items.map(() => 0);
+  const exact = items.map((it) => (Math.max(0, it.value) / sum) * totalUnits);
+  const floors = exact.map((e) => Math.floor(e));
+  let remainder = totalUnits - floors.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((e, i) => ({ i, frac: e - floors[i]! }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let k = 0; k < order.length && remainder > 0; k++) {
+    floors[order[k]!.i]! += 1;
+    remainder -= 1;
+  }
+  return floors;
+}
+
+export interface WaffleChartProps<TDatum = Record<string, unknown>>
+  extends ProportionalExtraProps<TDatum> {
+  readonly rows?: number;
+  readonly cols?: number;
+  readonly gap?: number;
+  readonly format?: ValueFormatPreset;
+}
+
+/**
+ * ApexCharts-style proportional WaffleChart: 10x10 (configurable) discrete unit matrix.
+ */
+export function WaffleChart<TDatum = Record<string, unknown>>(
+  props: WaffleChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 560, height: props.height ?? 340 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const rawRows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const firstRow = rawRows[0];
+  const catField =
+    props.categoryField ??
+    props._specOverride?.series[0]?.categoryKey ??
+    props._specOverride?.x?.field ??
+    (firstRow ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name" : "name");
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : firstRow
+        ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value"
+        : "value");
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const gridRows = Math.max(2, Math.min(25, props.rows ?? 10));
+  const gridCols = Math.max(2, Math.min(25, props.cols ?? 10));
+  const gap = Math.max(1, props.gap ?? 3);
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "waffle",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: rawRows,
+        x: { field: catField },
+        series: [{ id: valField, mark: "waffle", key: valField, categoryKey: catField, label: humanizeKey(valField), format: fmt }]
+      },
+    [props._specOverride, props.id, props.title, props.description, rawRows, catField, valField, fmt]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 14, right: 20, bottom: 14, left: 20 } }),
+    [width, height]
+  );
+
+  const entries = useMemo(
+    () =>
+      rawRows.map((r, idx) => ({
+        label: String(r[catField] ?? `Category ${idx + 1}`),
+        value: Math.max(0, getNum(r, valField)),
+        color: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
+      })),
+    [rawRows, catField, valField, themeTokens.palette]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="waffle"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={entries.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      footerSlot={(ctx) => (
+        <RenderLegendBar
+          items={entries.map((e) => ({ id: e.label, label: e.label, color: e.color }))}
+          hiddenSeries={ctx.hiddenSeries}
+          onToggle={ctx.toggleSeries}
+          onHover={ctx.setHighlightedSeriesId}
+          theme={themeTokens}
+        />
+      )}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const visible = entries.filter((e) => !ctx.hiddenSeries.has(e.label));
+        const totalCells = gridRows * gridCols;
+        const counts = apportionUnits(visible, totalCells);
+        const totalVal = Math.max(1e-9, visible.reduce((a, b) => a + b.value, 0));
+
+        const cells: {
+          catIdx: number;
+          label: string;
+          value: number;
+          pct: string;
+          color: string;
+        }[] = [];
+        visible.forEach((item, cIdx) => {
+          const n = counts[cIdx] ?? 0;
+          const pct = ((item.value / totalVal) * 100).toFixed(1);
+          for (let k = 0; k < n; k++) {
+            cells.push({ catIdx: cIdx, label: item.label, value: item.value, pct, color: item.color });
+          }
+        });
+
+        const cellSize = Math.max(
+          6,
+          Math.min(
+            (viewport.plotBox.width - gap * (gridCols - 1)) / gridCols,
+            (viewport.plotBox.height - gap * (gridRows - 1)) / gridRows
+          )
+        );
+        const totalGridW = gridCols * cellSize + (gridCols - 1) * gap;
+        const totalGridH = gridRows * cellSize + (gridRows - 1) * gap;
+        const startX = (viewport.plotBox.width - totalGridW) / 2;
+        const startY = (viewport.plotBox.height - totalGridH) / 2;
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="waffle">
+              {Array.from({ length: totalCells }).map((_, idx) => {
+                const r = Math.floor(idx / gridCols);
+                const c = idx % gridCols;
+                const x = startX + c * (cellSize + gap);
+                const y = startY + r * (cellSize + gap);
+                const cell = cells[idx];
+                const fill = cell ? cell.color : themeTokens.gridColor;
+                const dimmed =
+                  ctx.highlightedSeriesId !== null && cell && ctx.highlightedSeriesId !== cell.label;
+
+                return (
+                  <rect
+                    key={`wf-${idx}`}
+                    {...(cell
+                      ? {
+                          "data-glimmer-role": "datum",
+                          "data-glimmer-series": valField,
+                          "data-glimmer-index": idx,
+                          "data-glimmer-x": cell.label,
+                          "data-glimmer-y": cell.value
+                        }
+                      : {})}
+                    x={Number(x.toFixed(2))}
+                    y={Number(y.toFixed(2))}
+                    width={Number(cellSize.toFixed(2))}
+                    height={Number(cellSize.toFixed(2))}
+                    rx={Math.max(2, Math.min(5, cellSize * 0.18))}
+                    fill={fill}
+                    fillOpacity={cell ? (dimmed ? 0.3 : 0.92) : 0.35}
+                    style={{ cursor: cell ? "pointer" : "default" }}
+                    onPointerMove={() => {
+                      if (!cell) return;
+                      ctx.setInteraction({
+                        mode: "hovering",
+                        activeIndex: cell.catIdx,
+                        focusedSeriesIndex: 0,
+                        activeXLabel: cell.label,
+                        pointerX: viewport.plotBox.x + x + cellSize / 2,
+                        pointerY: viewport.plotBox.y + y + cellSize / 2,
+                        items: [
+                          {
+                            seriesId: valField,
+                            label: cell.label,
+                            color: cell.color,
+                            value: cell.value,
+                            formattedValue: `${formatValue(cell.value, fmt)} (${cell.pct}%)`
+                          }
+                        ]
+                      });
+                    }}
+                    onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                  />
+                );
+              })}
+            </g>
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+export interface UnitChartProps<TDatum = Record<string, unknown>>
+  extends ProportionalExtraProps<TDatum> {
+  readonly variant?: "pictogram" | "parliament";
+  readonly unitValue?: number;
+  readonly maxUnits?: number;
+  readonly columns?: number;
+  readonly format?: ValueFormatPreset;
+}
+
+/**
+ * Discrete UnitChart supporting both Isotype `pictogram` grids and semicircular `parliament` hemicycles.
+ */
+export function UnitChart<TDatum = Record<string, unknown>>(
+  props: UnitChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 620, height: props.height ?? 340 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const variant = props.variant ?? props._specOverride?.unitVariant ?? "pictogram";
+  const rawRows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const firstRow = rawRows[0];
+  const catField =
+    props.categoryField ??
+    props._specOverride?.series[0]?.categoryKey ??
+    props._specOverride?.x?.field ??
+    (firstRow ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name" : "name");
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : firstRow
+        ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value"
+        : "value");
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "unit",
+        unitVariant: variant,
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: rawRows,
+        x: { field: catField },
+        series: [{ id: valField, mark: "unit", key: valField, categoryKey: catField, label: humanizeKey(valField), format: fmt }]
+      },
+    [props._specOverride, props.id, variant, props.title, props.description, rawRows, catField, valField, fmt]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 14, right: 20, bottom: 14, left: 20 } }),
+    [width, height]
+  );
+
+  const entries = useMemo(
+    () =>
+      rawRows.map((r, idx) => ({
+        label: String(r[catField] ?? `Group ${idx + 1}`),
+        value: Math.max(0, getNum(r, valField)),
+        color: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
+      })),
+    [rawRows, catField, valField, themeTokens.palette]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="unit"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={entries.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      footerSlot={(ctx) => (
+        <RenderLegendBar
+          items={entries.map((e) => ({ id: e.label, label: e.label, color: e.color }))}
+          hiddenSeries={ctx.hiddenSeries}
+          onToggle={ctx.toggleSeries}
+          onHover={ctx.setHighlightedSeriesId}
+          theme={themeTokens}
+        />
+      )}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const visible = entries.filter((e) => !ctx.hiddenSeries.has(e.label));
+        const rawTotal = visible.reduce((a, b) => a + b.value, 0);
+        const defaultCap = variant === "parliament" ? 120 : 50;
+        const unitCount = props.unitValue && props.unitValue > 0
+          ? Math.max(1, Math.min(400, Math.round(rawTotal / props.unitValue)))
+          : rawTotal > 0 && rawTotal <= (props.maxUnits ?? 240) && visible.every((v) => Number.isInteger(v.value))
+            ? Math.round(rawTotal)
+            : Math.min(props.maxUnits ?? defaultCap, Math.max(visible.length, props.maxUnits ?? defaultCap));
+
+        const counts = apportionUnits(visible, unitCount);
+        const units: {
+          catIdx: number;
+          label: string;
+          value: number;
+          pct: string;
+          color: string;
+        }[] = [];
+        visible.forEach((item, cIdx) => {
+          const n = counts[cIdx] ?? 0;
+          const pct = rawTotal > 0 ? ((item.value / rawTotal) * 100).toFixed(1) : "0.0";
+          for (let k = 0; k < n; k++) {
+            units.push({ catIdx: cIdx, label: item.label, value: item.value, pct, color: item.color });
+          }
+        });
+
+        if (variant === "parliament") {
+          const cx = viewport.plotBox.width / 2;
+          const cy = viewport.plotBox.height * 0.86;
+          const outerR = Math.max(48, Math.min(viewport.plotBox.width * 0.45, viewport.plotBox.height * 0.78));
+          const innerR = outerR * 0.36;
+          const numArcs = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(Math.max(1, units.length) / 5))));
+          const arcRadii = Array.from({ length: numArcs }, (_, rIdx) =>
+            innerR + ((outerR - innerR) * rIdx) / Math.max(1, numArcs - 1)
+          );
+          const totalArcLen = arcRadii.reduce((a, b) => a + b, 0);
+
+          // Allocate seats per concentric row proportional to radius, then sort seats by angle
+          const seats: { x: number; y: number; angle: number; r: number }[] = [];
+          let assigned = 0;
+          arcRadii.forEach((rad, rIdx) => {
+            const count =
+              rIdx === arcRadii.length - 1
+                ? Math.max(0, units.length - assigned)
+                : Math.round((rad / totalArcLen) * units.length);
+            assigned += count;
+            for (let s = 0; s < count; s++) {
+              const frac = count === 1 ? 0.5 : s / (count - 1);
+              const angle = Math.PI * (1 - frac); // left (PI) to right (0)
+              seats.push({
+                x: cx + Math.cos(angle) * rad,
+                y: cy - Math.sin(angle) * rad,
+                angle,
+                r: rad
+              });
+            }
+          });
+          // Sort seats left-to-right by angle descending (PI -> 0) so each party forms a wedge
+          seats.sort((a, b) => b.angle - a.angle);
+          const seatRadius = Math.max(
+            2.4,
+            Math.min(7.5, ((outerR - innerR) / Math.max(1, numArcs)) * 0.36)
+          );
+
+          return (
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="unit">
+                {seats.map((seat, idx) => {
+                  const u = units[idx];
+                  if (!u) return null;
+                  const dimmed = ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== u.label;
+                  return (
+                    <circle
+                      key={`seat-${idx}`}
+                      data-glimmer-role="datum"
+                      data-glimmer-series={valField}
+                      data-glimmer-index={idx}
+                      data-glimmer-x={u.label}
+                      data-glimmer-y={u.value}
+                      cx={Number(seat.x.toFixed(2))}
+                      cy={Number(seat.y.toFixed(2))}
+                      r={seatRadius}
+                      fill={u.color}
+                      fillOpacity={dimmed ? 0.25 : 0.92}
+                      style={{ cursor: "pointer" }}
+                      onPointerMove={() =>
+                        ctx.setInteraction({
+                          mode: "hovering",
+                          activeIndex: u.catIdx,
+                          focusedSeriesIndex: 0,
+                          activeXLabel: u.label,
+                          pointerX: viewport.plotBox.x + seat.x,
+                          pointerY: viewport.plotBox.y + seat.y,
+                          items: [
+                            {
+                              seriesId: valField,
+                              label: u.label,
+                              color: u.color,
+                              value: u.value,
+                              formattedValue: `${formatValue(u.value, fmt)} (${u.pct}%)`
+                            }
+                          ]
+                        })
+                      }
+                      onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                    />
+                  );
+                })}
+              </g>
+              <text
+                x={cx}
+                y={cy - 14}
+                textAnchor="middle"
+                fill={themeTokens.foreground}
+                fontSize={Math.max(16, Math.min(24, outerR * 0.16))}
+                fontWeight={700}
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {formatValue(rawTotal, fmt)}
+              </text>
+              <text
+                x={cx}
+                y={cy + 2}
+                textAnchor="middle"
+                fill={themeTokens.mutedForeground}
+                fontSize={10.5}
+              >
+                Total Units
+              </text>
+            </g>
+          );
+        }
+
+        // Pictogram unit-grid variant
+        const cols = Math.max(4, Math.min(25, props.columns ?? 10));
+        const numRows = Math.max(1, Math.ceil(units.length / cols));
+        const gapX = 6;
+        const gapY = 6;
+        const cellW = Math.max(
+          10,
+          Math.min(
+            (viewport.plotBox.width - gapX * (cols - 1)) / cols,
+            (viewport.plotBox.height - gapY * (numRows - 1)) / numRows
+          )
+        );
+        const totalW = cols * cellW + (cols - 1) * gapX;
+        const totalH = numRows * cellW + (numRows - 1) * gapY;
+        const startX = (viewport.plotBox.width - totalW) / 2;
+        const startY = (viewport.plotBox.height - totalH) / 2;
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="unit">
+              {units.map((u, idx) => {
+                const r = Math.floor(idx / cols);
+                const c = idx % cols;
+                const cx = startX + c * (cellW + gapX) + cellW / 2;
+                const cy = startY + r * (cellW + gapY) + cellW / 2;
+                const headR = Math.max(2, cellW * 0.17);
+                const bodyW = Math.max(4, cellW * 0.48);
+                const bodyH = Math.max(5, cellW * 0.42);
+                const dimmed = ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== u.label;
+
+                return (
+                  <g
+                    key={`pic-u-${idx}`}
+                    data-glimmer-role="datum"
+                    data-glimmer-series={valField}
+                    data-glimmer-index={idx}
+                    data-glimmer-x={u.label}
+                    data-glimmer-y={u.value}
+                    opacity={dimmed ? 0.25 : 0.92}
+                    style={{ cursor: "pointer" }}
+                    onPointerMove={() =>
+                      ctx.setInteraction({
+                        mode: "hovering",
+                        activeIndex: u.catIdx,
+                        focusedSeriesIndex: 0,
+                        activeXLabel: u.label,
+                        pointerX: viewport.plotBox.x + cx,
+                        pointerY: viewport.plotBox.y + cy,
+                        items: [
+                          {
+                            seriesId: valField,
+                            label: u.label,
+                            color: u.color,
+                            value: u.value,
+                            formattedValue: `${formatValue(u.value, fmt)} (${u.pct}%)`
+                          }
+                        ]
+                      })
+                    }
+                    onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                  >
+                    <circle
+                      cx={Number(cx.toFixed(2))}
+                      cy={Number((cy - cellW * 0.22).toFixed(2))}
+                      r={Number(headR.toFixed(2))}
+                      fill={u.color}
+                    />
+                    <rect
+                      x={Number((cx - bodyW / 2).toFixed(2))}
+                      y={Number((cy - cellW * 0.02).toFixed(2))}
+                      width={Number(bodyW.toFixed(2))}
+                      height={Number(bodyH.toFixed(2))}
+                      rx={Number((bodyW * 0.35).toFixed(2))}
+                      fill={u.color}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+          </g>
+        );
+      }}
+    </ChartRoot>
   );
 }

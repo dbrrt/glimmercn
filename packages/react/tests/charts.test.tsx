@@ -65,7 +65,14 @@ import {
   FunnelChart,
   RadialBarChart,
   KpiCard,
-  DataGrid
+  DataGrid,
+  BeeswarmChart,
+  RaincloudChart,
+  IcicleChart,
+  FlameChart,
+  WaffleChart,
+  UnitChart,
+  PolarAreaChart
 } from "@glimmercn/react";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
@@ -771,5 +778,80 @@ describe("@glimmercn/react", () => {
       series: [{ id: "value", mark: "bar" as const, key: "value" }]
     };
     expect(extractChartSpec(<DrilldownChart spec={drillSpec} />)).toEqual(drillSpec);
+  });
+
+  it("renders Beeswarm, Raincloud, Icicle, Flame, Waffle, Unit (pictogram & parliament), and PolarArea charts via TSX, <Chart spec>, and extractChartSpec", () => {
+    const swarmData = [
+      { service: "Auth", samples: [12, 15, 16, 18, 22] },
+      { service: "Search", samples: [25, 30, 34, 40, 48] }
+    ];
+    const hierarchyData = {
+      name: "root",
+      children: [
+        { name: "layout", children: [{ name: "ticks", value: 18 }, { name: "margins", value: 12 }] },
+        { name: "render", value: 30 }
+      ]
+    };
+    const shareData = [
+      { area: "Core", share: 55 },
+      { area: "AI", share: 30 },
+      { area: "Docs", share: 15 }
+    ];
+
+    const elements: React.ReactElement[] = [
+      <BeeswarmChart key="beeswarm" title="Latency Swarm" data={swarmData} categoryField="service" valueField="samples" />,
+      <RaincloudChart key="raincloud" title="Latency Raincloud" data={swarmData} categoryField="service" valueField="samples" />,
+      <IcicleChart key="icicle" title="Icicle" root={hierarchyData} />,
+      <FlameChart key="flame" title="Flame" root={hierarchyData} />,
+      <WaffleChart key="waffle" title="Waffle" data={shareData} categoryField="area" valueField="share" />,
+      <UnitChart key="unit-pic" title="Pictogram" variant="pictogram" data={shareData} categoryField="area" valueField="share" />,
+      <UnitChart key="unit-parl" title="Parliament" variant="parliament" data={shareData} categoryField="area" valueField="share" />,
+      <PolarAreaChart key="polar" title="Polar" data={shareData} categoryField="area" valueField="share" />
+    ];
+
+    for (const el of elements) {
+      const view = render(el);
+      const root = view.container.querySelector("[data-glimmer-chart]");
+      expect(root, String(el.key)).not.toBeNull();
+      expect(root?.getAttribute("data-glimmer-status"), String(el.key)).toBe("ready");
+      expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length, String(el.key)).toBeGreaterThan(0);
+      expect(
+        view.container.querySelector("[data-glimmer-role='diagnostic-banner']")?.textContent ?? null,
+        String(el.key)
+      ).toBeNull();
+      cleanup();
+
+      const extracted = extractChartSpec(el);
+      expect(extracted, `extract ${String(el.key)}`).not.toBeNull();
+      const viaSpec = render(<Chart spec={extracted!} width={640} height={320} />);
+      expect(viaSpec.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+      expect(viaSpec.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      cleanup();
+    }
+
+    // Verify IcicleChart click-to-zoom subtree & back control
+    const icicleView = render(<IcicleChart title="Zoomable Icicle" root={hierarchyData} width={600} height={320} />);
+    const layoutDatum = icicleView.container.querySelector("[data-glimmer-x='layout']");
+    expect(layoutDatum).not.toBeNull();
+    fireEvent.click(layoutDatum!);
+    expect(icicleView.container.textContent).toContain("← Back (layout)");
+    cleanup();
+
+    // Verify fixtures render via <Chart spec>
+    for (const fxId of [
+      "beeswarm-latency-swarm",
+      "raincloud-eval-scores",
+      "icicle-flame-profile",
+      "waffle-budget-allocation",
+      "unit-parliament-seats",
+      "polar-area-coverage"
+    ]) {
+      const fx = getPreviewFixture(fxId)!;
+      expect(fx, fxId).toBeDefined();
+      const r = render(<Chart spec={fx.spec} width={640} height={340} />);
+      expect(r.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+      expect(r.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      cleanup();
+    }
   });
 });

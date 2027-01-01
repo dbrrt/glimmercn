@@ -2141,3 +2141,702 @@ export function CalendarChart<TDatum = Record<string, unknown>>(
 }
 
 export const CalendarHeatmapChart = CalendarChart;
+
+/* ============================================================================
+ * 8. BeeswarmChart — Non-Overlapping Categorical Swarm Distribution
+ * ========================================================================== */
+
+export interface BeeswarmChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly categoryField?: (keyof TDatum & string) | string;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly layout?: "vertical" | "horizontal";
+  readonly radius?: number;
+  readonly format?: ValueFormatPreset;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+function inferDistributionFields<TDatum>(
+  data: readonly TDatum[],
+  categoryField?: string,
+  valueField?: string,
+  specOverride?: ChartSpec<TDatum>
+): { catField: string; valField: string } {
+  const firstRow = data[0] as Record<string, unknown> | undefined;
+  const catField =
+    categoryField ??
+    specOverride?.x?.field ??
+    (firstRow
+      ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "category"
+      : "category");
+
+  const valField =
+    valueField ??
+    (typeof specOverride?.series[0]?.key === "string"
+      ? specOverride.series[0].key
+      : firstRow
+        ? Object.keys(firstRow).find(
+            (k) =>
+              k !== catField &&
+              (isFiniteNumber(firstRow[k]) ||
+                (Array.isArray(firstRow[k]) && firstRow[k].some((v) => isFiniteNumber(v))))
+          ) ?? "values"
+        : "values");
+
+  return { catField, valField };
+}
+
+interface SwarmPoint {
+  readonly v: number;
+  readonly vCoord: number;
+  readonly offset: number;
+}
+
+function computeBeeswarmOffsets(
+  values: readonly number[],
+  mapValueToCoord: (v: number) => number,
+  radius: number,
+  maxOffset: number
+): SwarmPoint[] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const placed: SwarmPoint[] = [];
+  const minDist = radius * 2 + 1.4;
+  const minDistSq = minDist * minDist;
+  const step = Math.max(1.5, radius * 0.75);
+
+  for (const v of sorted) {
+    const vCoord = mapValueToCoord(v);
+    let bestOffset = 0;
+    let found = false;
+
+    const candidates: number[] = [0];
+    for (let d = step; d <= maxOffset + 1e-6; d += step) {
+      candidates.push(d, -d);
+    }
+
+    let minOverlapPenalty = Infinity;
+    for (const cand of candidates) {
+      let overlaps = false;
+      let penalty = 0;
+      for (let i = placed.length - 1; i >= 0; i--) {
+        const p = placed[i]!;
+        const dv = vCoord - p.vCoord;
+        if (Math.abs(dv) > minDist) continue;
+        const doff = cand - p.offset;
+        const distSq = dv * dv + doff * doff;
+        if (distSq < minDistSq) {
+          overlaps = true;
+          penalty += minDistSq - distSq;
+        }
+      }
+      if (!overlaps) {
+        bestOffset = cand;
+        found = true;
+        break;
+      }
+      if (penalty < minOverlapPenalty) {
+        minOverlapPenalty = penalty;
+        bestOffset = cand;
+      }
+    }
+
+    placed.push({ v, vCoord, offset: found ? bestOffset : Math.max(-maxOffset, Math.min(maxOffset, bestOffset)) });
+  }
+  return placed;
+}
+
+export function BeeswarmChart<TDatum = Record<string, unknown>>(
+  props: BeeswarmChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 360 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const { catField, valField } = inferDistributionFields(
+    props.data,
+    props.categoryField,
+    props.valueField,
+    props._specOverride
+  );
+  const layout = props.layout ?? props._specOverride?.layout ?? "vertical";
+  const isHorizontal = layout === "horizontal";
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const dotRadius = Math.max(2.5, Math.min(8, props.radius ?? 4));
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "beeswarm",
+        layout,
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: props.data,
+        x: { field: catField },
+        series: [{ id: valField, mark: "beeswarm", key: valField, label: humanizeKey(valField), format: fmt }]
+      },
+    [props._specOverride, props.id, layout, props.title, props.description, props.data, catField, valField, fmt]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const groups = useMemo(
+    () => extractGroupedDistributions(props.data, catField, valField),
+    [props.data, catField, valField]
+  );
+
+  const maxCatLen = Math.max(4, ...groups.map((g) => g.category.length));
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        hasLeftAxis: true,
+        hasBottomAxis: true,
+        maxLeftTickChars: isHorizontal ? Math.min(18, maxCatLen) : 6
+      }),
+    [width, height, isHorizontal, maxCatLen]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="beeswarm"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={groups.reduce((acc, g) => acc + g.values.length, 0)}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const allNums = groups.flatMap((g) => g.values);
+        const minV = allNums.length > 0 ? Math.min(...allNums) : 0;
+        const maxV = allNums.length > 0 ? Math.max(...allNums) : 100;
+        const pad = (maxV - minV) * 0.1 || 5;
+
+        const valScale = scaleLinear({
+          domain: [minV - pad, maxV + pad],
+          range: isHorizontal ? [0, viewport.plotBox.width] : [viewport.plotBox.height, 0],
+          nice: true
+        });
+        const catBand = scaleBand({
+          domain: groups.map((g) => g.category),
+          range: isHorizontal ? [0, viewport.plotBox.height] : [0, viewport.plotBox.width],
+          paddingInner: 0.2,
+          paddingOuter: 0.14
+        });
+
+        const valTicks: ComputedTick[] = valScale.ticks(5).map((v) => ({
+          key: String(v),
+          coord: valScale(v),
+          label: formatValue(v, fmt)
+        }));
+        const catTicks: ComputedTick[] = groups.map((g) => ({
+          key: g.category,
+          coord: catBand.center(g.category) ?? 0,
+          label: g.category
+        }));
+
+        const xTicks = isHorizontal ? valTicks : catTicks;
+        const yTicks = isHorizontal ? catTicks : valTicks;
+        const valDom = valScale.domain();
+        const maxSpread = Math.max(8, catBand.bandwidth() * 0.44 - dotRadius);
+
+        return (
+          <>
+            <RenderGrid
+              plotBox={viewport.plotBox}
+              xTicks={xTicks}
+              yTicks={yTicks}
+              horizontal={!isHorizontal}
+              vertical={isHorizontal}
+              theme={themeTokens}
+            />
+            <RenderXAxis
+              plotBox={viewport.plotBox}
+              ticks={xTicks}
+              domainLabel={
+                isHorizontal
+                  ? `${valDom[0]}..${valDom[1]}`
+                  : `${groups[0]?.category ?? ""}..${groups[groups.length - 1]?.category ?? ""}`
+              }
+              theme={themeTokens}
+            />
+            <RenderYAxis
+              plotBox={viewport.plotBox}
+              orientation="left"
+              ticks={yTicks}
+              domainLabel={
+                isHorizontal
+                  ? `${groups[0]?.category ?? ""}..${groups[groups.length - 1]?.category ?? ""}`
+                  : `${valDom[0]}..${valDom[1]}`
+              }
+              theme={themeTokens}
+            />
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="beeswarm">
+                {groups.map((grp, gIdx) => {
+                  const bandCenter = catBand.center(grp.category) ?? 0;
+                  const col = themeTokens.palette[gIdx % themeTokens.palette.length] ?? "#2563eb";
+                  const med = quantile(grp.values, 0.5) ?? minV;
+                  const medCoord = valScale(med);
+                  const swarm = computeBeeswarmOffsets(grp.values, valScale, dotRadius, maxSpread);
+                  const halfBar = Math.min(22, catBand.bandwidth() * 0.36);
+
+                  return (
+                    <g key={grp.category}>
+                      {/* Median reference tick */}
+                      <line
+                        x1={isHorizontal ? medCoord : bandCenter - halfBar}
+                        y1={isHorizontal ? bandCenter - halfBar : medCoord}
+                        x2={isHorizontal ? medCoord : bandCenter + halfBar}
+                        y2={isHorizontal ? bandCenter + halfBar : medCoord}
+                        stroke={themeTokens.foreground}
+                        strokeOpacity={0.45}
+                        strokeWidth={1.6}
+                        strokeDasharray="3 2"
+                      />
+                      {swarm.map((pt, pIdx) => {
+                        const px = isHorizontal ? pt.vCoord : bandCenter + pt.offset;
+                        const py = isHorizontal ? bandCenter + pt.offset : pt.vCoord;
+                        return (
+                          <circle
+                            key={`${grp.category}-${pIdx}`}
+                            data-glimmer-role="datum"
+                            data-glimmer-series={valField}
+                            data-glimmer-index={pIdx}
+                            data-glimmer-x={grp.category}
+                            data-glimmer-y={pt.v}
+                            cx={Number(px.toFixed(2))}
+                            cy={Number(py.toFixed(2))}
+                            r={dotRadius}
+                            fill={col}
+                            fillOpacity={0.86}
+                            stroke={themeTokens.background}
+                            strokeWidth={1}
+                            style={{ cursor: "pointer" }}
+                            onPointerMove={() =>
+                              ctx.setInteraction({
+                                mode: "hovering",
+                                activeIndex: pIdx,
+                                focusedSeriesIndex: gIdx,
+                                activeXLabel: `${grp.category} (n=${grp.values.length})`,
+                                pointerX: viewport.plotBox.x + px,
+                                pointerY: viewport.plotBox.y + py,
+                                items: [
+                                  {
+                                    seriesId: valField,
+                                    label: "Value",
+                                    color: col,
+                                    value: pt.v,
+                                    formattedValue: formatValue(pt.v, fmt)
+                                  },
+                                  {
+                                    seriesId: "median",
+                                    label: "Group Median",
+                                    color: themeTokens.foreground,
+                                    value: med,
+                                    formattedValue: formatValue(med, fmt)
+                                  }
+                                ]
+                              })
+                            }
+                            onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          </>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+/* ============================================================================
+ * 9. RaincloudChart — Half-Violin KDE Cloud + IQR Box + Jittered Rain Dots
+ * ========================================================================== */
+
+export interface RaincloudChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly categoryField?: (keyof TDatum & string) | string;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly layout?: "horizontal" | "vertical";
+  readonly format?: ValueFormatPreset;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+function deterministicHash01(groupIdx: number, pointIdx: number): number {
+  const x = Math.sin((groupIdx + 1) * 12.9898 + (pointIdx + 1) * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+export function RaincloudChart<TDatum = Record<string, unknown>>(
+  props: RaincloudChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 380 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const { catField, valField } = inferDistributionFields(
+    props.data,
+    props.categoryField,
+    props.valueField,
+    props._specOverride
+  );
+  const layout = props.layout ?? props._specOverride?.layout ?? "horizontal";
+  const isHorizontal = layout === "horizontal";
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "raincloud",
+        layout,
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: props.data,
+        x: { field: catField },
+        series: [{ id: valField, mark: "raincloud", key: valField, label: humanizeKey(valField), format: fmt }]
+      },
+    [props._specOverride, props.id, layout, props.title, props.description, props.data, catField, valField, fmt]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const groups = useMemo(
+    () => extractGroupedDistributions(props.data, catField, valField),
+    [props.data, catField, valField]
+  );
+
+  const maxCatLen = Math.max(4, ...groups.map((g) => g.category.length));
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        hasLeftAxis: true,
+        hasBottomAxis: true,
+        maxLeftTickChars: isHorizontal ? Math.min(18, maxCatLen) : 6
+      }),
+    [width, height, isHorizontal, maxCatLen]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="raincloud"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={groups.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const allNums = groups.flatMap((g) => g.values);
+        const minV = allNums.length > 0 ? Math.min(...allNums) : 0;
+        const maxV = allNums.length > 0 ? Math.max(...allNums) : 100;
+        const pad = (maxV - minV) * 0.12 || 5;
+
+        const valScale = scaleLinear({
+          domain: [minV - pad, maxV + pad],
+          range: isHorizontal ? [0, viewport.plotBox.width] : [viewport.plotBox.height, 0],
+          nice: true
+        });
+        const catBand = scaleBand({
+          domain: groups.map((g) => g.category),
+          range: isHorizontal ? [0, viewport.plotBox.height] : [0, viewport.plotBox.width],
+          paddingInner: 0.18,
+          paddingOuter: 0.1
+        });
+
+        const valTicks: ComputedTick[] = valScale.ticks(5).map((v) => ({
+          key: String(v),
+          coord: valScale(v),
+          label: formatValue(v, fmt)
+        }));
+        const catTicks: ComputedTick[] = groups.map((g) => ({
+          key: g.category,
+          coord: catBand.center(g.category) ?? 0,
+          label: g.category
+        }));
+
+        const xTicks = isHorizontal ? valTicks : catTicks;
+        const yTicks = isHorizontal ? catTicks : valTicks;
+        const valDom = valScale.domain();
+        const bandW = catBand.bandwidth();
+        const cloudHeight = Math.max(14, bandW * 0.48);
+
+        return (
+          <>
+            <RenderGrid
+              plotBox={viewport.plotBox}
+              xTicks={xTicks}
+              yTicks={yTicks}
+              horizontal={!isHorizontal}
+              vertical={isHorizontal}
+              theme={themeTokens}
+            />
+            <RenderXAxis
+              plotBox={viewport.plotBox}
+              ticks={xTicks}
+              domainLabel={
+                isHorizontal
+                  ? `${valDom[0]}..${valDom[1]}`
+                  : `${groups[0]?.category ?? ""}..${groups[groups.length - 1]?.category ?? ""}`
+              }
+              theme={themeTokens}
+            />
+            <RenderYAxis
+              plotBox={viewport.plotBox}
+              orientation="left"
+              ticks={yTicks}
+              domainLabel={
+                isHorizontal
+                  ? `${groups[0]?.category ?? ""}..${groups[groups.length - 1]?.category ?? ""}`
+                  : `${valDom[0]}..${valDom[1]}`
+              }
+              theme={themeTokens}
+            />
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="raincloud">
+                {groups.map((grp, gIdx) => {
+                  const baseCoord = catBand.center(grp.category) ?? 0;
+                  const col = themeTokens.palette[gIdx % themeTokens.palette.length] ?? "#2563eb";
+                  const gMin = Math.min(...grp.values);
+                  const gMax = Math.max(...grp.values);
+                  const kde = kernelDensityEstimate(grp.values, {
+                    samples: 36,
+                    domain: [gMin - pad * 0.35, gMax + pad * 0.35]
+                  });
+                  const maxD = Math.max(1e-9, ...kde.map((k) => k.density));
+
+                  let cloudD = "";
+                  if (isHorizontal) {
+                    const topPts = kde.map((k) => ({
+                      x: valScale(k.x),
+                      y: baseCoord - (k.density / maxD) * cloudHeight
+                    }));
+                    const first = topPts[0];
+                    const last = topPts[topPts.length - 1];
+                    if (first && last) {
+                      cloudD =
+                        linePath(topPts, { x: (p) => p.x, y: (p) => p.y, curve: "monotoneX" }) +
+                        `L${last.x.toFixed(2)},${baseCoord.toFixed(2)}L${first.x.toFixed(2)},${baseCoord.toFixed(2)}Z`;
+                    }
+                  } else {
+                    const rightPts = kde.map((k) => ({
+                      x: baseCoord + (k.density / maxD) * cloudHeight,
+                      y: valScale(k.x)
+                    }));
+                    const first = rightPts[0];
+                    const last = rightPts[rightPts.length - 1];
+                    if (first && last) {
+                      cloudD =
+                        linePath(rightPts, { x: (p) => p.x, y: (p) => p.y, curve: "monotoneY" }) +
+                        `L${baseCoord.toFixed(2)},${last.y.toFixed(2)}L${baseCoord.toFixed(2)},${first.y.toFixed(2)}Z`;
+                    }
+                  }
+
+                  const q1 = quantile(grp.values, 0.25) ?? gMin;
+                  const med = quantile(grp.values, 0.5) ?? gMin;
+                  const q3 = quantile(grp.values, 0.75) ?? gMax;
+                  const p10 = quantile(grp.values, 0.1) ?? gMin;
+                  const p90 = quantile(grp.values, 0.9) ?? gMax;
+                  const boxThickness = Math.max(6, Math.min(11, bandW * 0.14));
+
+                  const showGroupTooltip = () =>
+                    ctx.setInteraction({
+                      mode: "hovering",
+                      activeIndex: gIdx,
+                      focusedSeriesIndex: 0,
+                      activeXLabel: `${grp.category} (n=${grp.values.length})`,
+                      pointerX: viewport.plotBox.x + (isHorizontal ? valScale(med) : baseCoord),
+                      pointerY: viewport.plotBox.y + (isHorizontal ? baseCoord : valScale(med)),
+                      items: [
+                        {
+                          seriesId: "median",
+                          label: "Median",
+                          color: col,
+                          value: med,
+                          formattedValue: formatValue(med, fmt)
+                        },
+                        {
+                          seriesId: "iqr",
+                          label: "IQR (Q1–Q3)",
+                          color: col,
+                          value: q3 - q1,
+                          formattedValue: `${formatValue(q1, fmt)} – ${formatValue(q3, fmt)}`
+                        },
+                        {
+                          seriesId: "range",
+                          label: "Range",
+                          color: themeTokens.mutedForeground,
+                          value: gMax - gMin,
+                          formattedValue: `${formatValue(gMin, fmt)} – ${formatValue(gMax, fmt)}`
+                        }
+                      ]
+                    });
+
+                  return (
+                    <g
+                      key={grp.category}
+                      style={{ cursor: "pointer" }}
+                      onPointerMove={showGroupTooltip}
+                      onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                    >
+                      {/* Half-violin cloud */}
+                      {cloudD ? (
+                        <path
+                          data-glimmer-role="datum"
+                          data-glimmer-series={valField}
+                          data-glimmer-index={gIdx}
+                          data-glimmer-x={grp.category}
+                          data-glimmer-y={med}
+                          d={cloudD}
+                          fill={col}
+                          fillOpacity={0.34}
+                          stroke={col}
+                          strokeWidth={1.6}
+                        />
+                      ) : null}
+
+                      {/* Whisker + IQR box along baseline */}
+                      {isHorizontal ? (
+                        <>
+                          <line
+                            x1={valScale(p10)}
+                            y1={baseCoord + 4}
+                            x2={valScale(p90)}
+                            y2={baseCoord + 4}
+                            stroke={col}
+                            strokeWidth={1.5}
+                          />
+                          <rect
+                            x={Math.min(valScale(q1), valScale(q3))}
+                            y={baseCoord + 4 - boxThickness / 2}
+                            width={Math.max(2, Math.abs(valScale(q3) - valScale(q1)))}
+                            height={boxThickness}
+                            rx={2}
+                            fill={col}
+                            fillOpacity={0.78}
+                            stroke={themeTokens.background}
+                            strokeWidth={1}
+                          />
+                          <line
+                            x1={valScale(med)}
+                            y1={baseCoord + 4 - boxThickness / 2}
+                            x2={valScale(med)}
+                            y2={baseCoord + 4 + boxThickness / 2}
+                            stroke={themeTokens.background}
+                            strokeWidth={2}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <line
+                            x1={baseCoord - 4}
+                            y1={valScale(p10)}
+                            x2={baseCoord - 4}
+                            y2={valScale(p90)}
+                            stroke={col}
+                            strokeWidth={1.5}
+                          />
+                          <rect
+                            x={baseCoord - 4 - boxThickness / 2}
+                            y={Math.min(valScale(q1), valScale(q3))}
+                            width={boxThickness}
+                            height={Math.max(2, Math.abs(valScale(q3) - valScale(q1)))}
+                            rx={2}
+                            fill={col}
+                            fillOpacity={0.78}
+                            stroke={themeTokens.background}
+                            strokeWidth={1}
+                          />
+                          <line
+                            x1={baseCoord - 4 - boxThickness / 2}
+                            y1={valScale(med)}
+                            x2={baseCoord - 4 + boxThickness / 2}
+                            y2={valScale(med)}
+                            stroke={themeTokens.background}
+                            strokeWidth={2}
+                          />
+                        </>
+                      )}
+
+                      {/* Jittered rain droplets */}
+                      {grp.values.map((v, pIdx) => {
+                        const jitter = 10 + deterministicHash01(gIdx, pIdx) * Math.max(8, bandW * 0.28);
+                        const px = isHorizontal ? valScale(v) : baseCoord - jitter;
+                        const py = isHorizontal ? baseCoord + jitter : valScale(v);
+                        return (
+                          <circle
+                            key={`${grp.category}-rain-${pIdx}`}
+                            cx={Number(px.toFixed(2))}
+                            cy={Number(py.toFixed(2))}
+                            r={2.6}
+                            fill={col}
+                            fillOpacity={0.75}
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          </>
+        );
+      }}
+    </ChartRoot>
+  );
+}

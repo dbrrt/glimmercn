@@ -863,6 +863,142 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "beeswarm-latency-swarm",
+    wave: "ApexCharts Parity",
+    category: "Statistical & Financial",
+    title: "Endpoint Request Latency Beeswarm",
+    summary: "Non-overlapping BeeswarmChart showing per-request latency samples and group medians.",
+    spec: {
+      id: "beeswarm-latency-swarm",
+      kind: "beeswarm",
+      title: "API Latency Swarm by Service (ms)",
+      data: [
+        { service: "Auth", samples: [12, 14, 15, 16, 16, 17, 18, 21, 24, 29] },
+        { service: "Search", samples: [24, 28, 31, 33, 34, 36, 39, 44, 52, 61] },
+        { service: "Inference", samples: [42, 48, 52, 55, 58, 60, 64, 71, 82, 95] }
+      ],
+      x: { field: "service" },
+      series: [{ id: "samples", mark: "beeswarm", key: "samples", format: "duration-ms", label: "Latency" }]
+    }
+  },
+  {
+    id: "raincloud-eval-scores",
+    wave: "ApexCharts Parity",
+    category: "Statistical & Financial",
+    title: "Agent Benchmark Raincloud Distributions",
+    summary: "RaincloudChart combining half-violin KDE cloud, IQR box-whisker, and deterministic rain dots.",
+    spec: {
+      id: "raincloud-eval-scores",
+      kind: "raincloud",
+      layout: "horizontal",
+      title: "Benchmark Score Distribution by Model",
+      data: [
+        { model: "Glimmer-2", scores: [78, 82, 85, 87, 88, 90, 91, 93, 95, 96] },
+        { model: "Baseline-1", scores: [62, 65, 68, 70, 71, 73, 75, 78, 80, 84] },
+        { model: "Compact-S", scores: [70, 74, 76, 77, 79, 81, 82, 85, 87, 89] }
+      ],
+      x: { field: "model" },
+      series: [{ id: "scores", mark: "raincloud", key: "scores", label: "Score" }]
+    }
+  },
+  {
+    id: "icicle-flame-profile",
+    wave: "ApexCharts Parity",
+    category: "Hierarchical & Flow",
+    title: "CPU Call-Stack Flame & Icicle Partition",
+    summary: "Interactive click-to-zoom Flame/Icicle partition layout across runtime call frames.",
+    spec: {
+      id: "icicle-flame-profile",
+      kind: "icicle",
+      icicleMode: "flame",
+      title: "Render Frame CPU Profile (ms)",
+      data: [],
+      hierarchyRoot: {
+        name: "renderFrame",
+        children: [
+          {
+            name: "computeLayout",
+            children: [
+              { name: "solveMargins", value: 14 },
+              { name: "scaleTicks", value: 18 },
+              { name: "kdeDensity", value: 26 }
+            ]
+          },
+          {
+            name: "commitSvg",
+            children: [
+              { name: "diffDom", value: 22 },
+              { name: "paintPaths", value: 30 }
+            ]
+          }
+        ]
+      },
+      series: [{ id: "value", mark: "icicle", key: "value", label: "CPU (ms)" }]
+    }
+  },
+  {
+    id: "waffle-budget-allocation",
+    wave: "ApexCharts Parity",
+    category: "Radial & Proportional",
+    title: "R&D Engineering Allocation Waffle",
+    summary: "10x10 discrete WaffleChart apportioning budget shares with largest-remainder rounding.",
+    spec: {
+      id: "waffle-budget-allocation",
+      kind: "waffle",
+      title: "Engineering Capacity Allocation (%)",
+      data: [
+        { area: "Core Runtime", share: 44 },
+        { area: "AI Tooling", share: 31 },
+        { area: "Reliability", share: 16 },
+        { area: "Docs & DX", share: 9 }
+      ],
+      x: { field: "area" },
+      series: [{ id: "share", mark: "waffle", key: "share", categoryKey: "area", label: "Allocation" }]
+    }
+  },
+  {
+    id: "unit-parliament-seats",
+    wave: "ApexCharts Parity",
+    category: "Radial & Proportional",
+    title: "Assembly Seat Hemicycle UnitChart",
+    summary: "Parliamentary semicircular UnitChart apportioning discrete seats by faction.",
+    spec: {
+      id: "unit-parliament-seats",
+      kind: "unit",
+      unitVariant: "parliament",
+      title: "Council Seat Distribution",
+      data: [
+        { party: "Progressive", seats: 48 },
+        { party: "Civic Union", seats: 36 },
+        { party: "Green Alliance", seats: 22 },
+        { party: "Independent", seats: 14 }
+      ],
+      x: { field: "party" },
+      series: [{ id: "seats", mark: "unit", key: "seats", categoryKey: "party", label: "Seats" }]
+    }
+  },
+  {
+    id: "polar-area-coverage",
+    wave: "ApexCharts Parity",
+    category: "Radial & Proportional",
+    title: "Platform Capability Coverage Polar Area",
+    summary: "Equal-angle Nightingale PolarAreaChart encoding domain maturity via radial extent.",
+    spec: {
+      id: "polar-area-coverage",
+      kind: "polarArea",
+      title: "Telemetry Coverage by Pillar",
+      data: [
+        { pillar: "Traces", score: 92 },
+        { pillar: "Metrics", score: 86 },
+        { pillar: "Logs", score: 78 },
+        { pillar: "Profiles", score: 68 },
+        { pillar: "Synthetics", score: 74 }
+      ],
+      x: { field: "pillar" },
+      series: [{ id: "score", mark: "polarArea", key: "score", categoryKey: "pillar", label: "Score" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",
