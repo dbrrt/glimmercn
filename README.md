@@ -1,13 +1,18 @@
-<p align="center">
-  <img src="docs/logo.svg" width="560" alt="glimmercn — Zero-bloat, strict-TypeScript TSX replacement for D3.js and Recharts" />
-</p>
+```text
+                      _   _
+|        *           | | (_)
+|   /\  /      __ _  | |  _   _ __ ___    _ __ ___     ___   _ __   ___   _ __
+|  /  \/      / _` | | | | | | '_ ` _ \  | '_ ` _ \   / _ \ | '__| / __| | '_ \
+| /          | (_| | | | | | | | | | | | | | | | | | |  __/ | |   | (__  | | | |
++---------    \__, | |_| |_| |_| |_| |_| |_| |_| |_|  \___| |_|    \___| |_| |_|
+               __/ |
+              |___/
+```
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/@glimmercn/react"><img src="https://img.shields.io/npm/v/%40glimmercn%2Freact?label=%40glimmercn%2Freact" alt="@glimmercn/react on npm" /></a>
-  <a href="https://www.npmjs.com/package/@glimmercn/primitives"><img src="https://img.shields.io/npm/v/%40glimmercn%2Fprimitives?label=%40glimmercn%2Fprimitives" alt="@glimmercn/primitives on npm" /></a>
-  <a href="https://www.npmjs.com/package/@glimmercn/digest"><img src="https://img.shields.io/npm/v/%40glimmercn%2Fdigest?label=%40glimmercn%2Fdigest" alt="@glimmercn/digest on npm" /></a>
-  <a href="https://www.npmjs.com/package/@glimmercn/cli"><img src="https://img.shields.io/npm/v/%40glimmercn%2Fcli?label=%40glimmercn%2Fcli" alt="@glimmercn/cli on npm" /></a>
-</p>
+[![@glimmercn/react on npm](https://img.shields.io/npm/v/%40glimmercn%2Freact?label=%40glimmercn%2Freact)](https://www.npmjs.com/package/@glimmercn/react)
+[![@glimmercn/primitives on npm](https://img.shields.io/npm/v/%40glimmercn%2Fprimitives?label=%40glimmercn%2Fprimitives)](https://www.npmjs.com/package/@glimmercn/primitives)
+[![@glimmercn/digest on npm](https://img.shields.io/npm/v/%40glimmercn%2Fdigest?label=%40glimmercn%2Fdigest)](https://www.npmjs.com/package/@glimmercn/digest)
+[![@glimmercn/cli on npm](https://img.shields.io/npm/v/%40glimmercn%2Fcli?label=%40glimmercn%2Fcli)](https://www.npmjs.com/package/@glimmercn/cli)
 
 **Zero-bloat, strict-TypeScript TSX replacement for D3.js and Recharts, engineered for humans and AI agents.**
 
