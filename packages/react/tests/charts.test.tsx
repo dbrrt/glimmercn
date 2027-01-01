@@ -854,4 +854,101 @@ describe("@glimmercn/react", () => {
       cleanup();
     }
   });
+
+  it("renders StockChart volume pane, data grouping, multi-symbol compare, and all 10 extended indicators", () => {
+    const ohlc = Array.from({ length: 36 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+      const base = 120 + Math.sin(i / 4) * 8 + i * 0.5;
+      return {
+        date: d,
+        open: Number((base - 1).toFixed(2)),
+        high: Number((base + 2.5).toFixed(2)),
+        low: Number((base - 2.1).toFixed(2)),
+        close: Number((base + (i % 2 === 0 ? 1.2 : -0.7)).toFixed(2)),
+        ndx: Number((base * 1.05 + Math.cos(i / 3) * 4).toFixed(2)),
+        spx: Number((base * 0.94 + i * 0.4).toFixed(2)),
+        volume: 100_000 + i * 5_000
+      };
+    });
+
+    const view = render(
+      <StockChart
+        title="Extended Stock"
+        data={ohlc}
+        width={760}
+        height={560}
+        showVolume
+        indicators={[
+          "stochastic",
+          "cci",
+          "atr",
+          "psar",
+          "ichimoku",
+          "pivotPoints",
+          "awesomeOscillator",
+          "accelerationBands",
+          "obv",
+          "cumulativeSum"
+        ]}
+      />
+    );
+
+    expect(view.container.querySelector("[data-glimmer-role='stock-volume-pane']")).not.toBeNull();
+    for (const ind of [
+      "stochastic",
+      "cci",
+      "atr",
+      "psar",
+      "ichimoku",
+      "pivotPoints",
+      "awesomeOscillator",
+      "accelerationBands",
+      "obv",
+      "cumulativeSum"
+    ]) {
+      expect(view.container.querySelector(`[data-glimmer-indicator='${ind}']`), ind).not.toBeNull();
+    }
+
+    // Data grouping buttons reduce visible candles
+    const rawCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-grouping='week']")!);
+    const weekCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    expect(weekCount).toBeLessThan(rawCount);
+    cleanup();
+
+    // Multi-symbol compare + extractChartSpec roundtrip
+    const cmpEl = (
+      <StockChart
+        title="Multi Compare"
+        data={ohlc}
+        comparePercent
+        showVolume
+        dataGrouping="week"
+        compareSeries={[
+          { field: "ndx", label: "NDX", color: "#f97316" },
+          { field: "spx", label: "SPX", color: "#10b981" }
+        ]}
+      />
+    );
+    const cmpView = render(cmpEl);
+    expect(cmpView.container.querySelector("[data-glimmer-stock-compare-series='ndx']")).not.toBeNull();
+    expect(cmpView.container.querySelector("[data-glimmer-stock-compare-series='spx']")).not.toBeNull();
+    expect(cmpView.container.querySelector("[data-glimmer-role='stock-compare-legend']")).not.toBeNull();
+    cleanup();
+
+    const extracted = extractChartSpec(cmpEl);
+    expect(extracted?.series.length).toBe(3);
+    expect(extracted?.showVolume).toBe(true);
+    expect(extracted?.dataGrouping).toBe("week");
+    expect(extracted?.comparePercent).toBe(true);
+    const viaSpec = render(<Chart spec={extracted!} width={720} height={420} />);
+    expect(viaSpec.container.querySelector("[data-glimmer-stock-compare-series='ndx']")).not.toBeNull();
+    cleanup();
+
+    const fx = getPreviewFixture("stock-technical-suite")!;
+    expect(fx).toBeDefined();
+    const fxView = render(<Chart spec={fx.spec} width={720} height={480} />);
+    expect(fxView.container.querySelector("[data-glimmer-role='stock-volume-pane']")).not.toBeNull();
+    cleanup();
+  });
 });

@@ -54,7 +54,18 @@ import {
   computeWordCloudLayout,
   computeStreamgraphStacks,
   computeTilemapCellPath,
-  flattenGanttTasks
+  flattenGanttTasks,
+  computeStochastic,
+  computeCCI,
+  computeATR,
+  computePSAR,
+  computeIchimoku,
+  computePivotPoints,
+  computeAwesomeOscillator,
+  computeAccelerationBands,
+  computeOBV,
+  computeCumulativeSum,
+  groupOhlcBars
 } from "@glimmercn/primitives";
 
 describe("@glimmercn/primitives", () => {
@@ -378,5 +389,71 @@ describe("@glimmercn/primitives", () => {
     ];
     expect(flattenGanttTasks(tasks).rows.length).toBe(3);
     expect(flattenGanttTasks(tasks, new Set(["p1"])).rows.length).toBe(1);
+  });
+
+  it("computes the 10 extended stock indicators and OHLC data grouping", () => {
+    const bars = Array.from({ length: 40 }, (_, i) => {
+      const base = 100 + Math.sin(i / 4) * 8 + i * 0.5;
+      return {
+        date: `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+        open: base - 1,
+        high: base + 2.5,
+        low: base - 2.2,
+        close: base + (i % 2 === 0 ? 1.2 : -0.8),
+        volume: 1000 + i * 100
+      };
+    });
+
+    const stoch = computeStochastic(bars, 14, 3);
+    expect(stoch.length).toBe(40);
+    expect(stoch[13]!.k).not.toBeNull();
+    expect(stoch[15]!.d).not.toBeNull();
+
+    const cci = computeCCI(bars, 14);
+    expect(cci[13]).not.toBeNull();
+
+    const atr = computeATR(bars, 14);
+    expect(atr[13]).toBeGreaterThan(0);
+
+    const psar = computePSAR(bars);
+    expect(psar.length).toBe(40);
+    expect(psar[10]!.value).not.toBeNull();
+
+    const ichi = computeIchimoku(bars, 9, 18, 28, 0);
+    expect(ichi[27]!.tenkan).not.toBeNull();
+    expect(ichi[27]!.kijun).not.toBeNull();
+    expect(ichi[27]!.senkouA).not.toBeNull();
+    expect(ichi[27]!.senkouB).not.toBeNull();
+
+    const pivots = computePivotPoints(bars, 5);
+    expect(pivots[5]!.pivot).not.toBeNull();
+    expect(pivots[5]!.r1).toBeGreaterThan(pivots[5]!.pivot!);
+    expect(pivots[5]!.s1).toBeLessThan(pivots[5]!.pivot!);
+
+    const ao = computeAwesomeOscillator(bars, 5, 20);
+    expect(ao[19]).not.toBeNull();
+
+    const accel = computeAccelerationBands(bars, 14, 4);
+    expect(accel[13]!.upper).toBeGreaterThan(accel[13]!.middle!);
+    expect(accel[13]!.lower).toBeLessThan(accel[13]!.middle!);
+
+    const obv = computeOBV(bars);
+    expect(obv.length).toBe(40);
+    expect(obv[0]).toBe(1000);
+
+    const cum = computeCumulativeSum([1, 2, null, 3]);
+    expect(cum).toEqual([1, 3, null, 6]);
+
+    const datedBars = Array.from({ length: 14 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+      open: 100 + i,
+      high: 105 + i,
+      low: 98 + i,
+      close: 102 + i,
+      volume: 500
+    }));
+    const weekly = groupOhlcBars(datedBars, { unit: "week" });
+    expect(weekly.length).toBeLessThan(datedBars.length);
+    expect(weekly.reduce((s, r) => s + Number(r.volume ?? 0), 0)).toBe(7000);
   });
 });

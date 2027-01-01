@@ -6,6 +6,7 @@ Notable changes to glimmercn are recorded here. The format is based on [Keep a C
 
 ### Added
 
+- **primitives, react, digest, cli, storybook:** Enhanced `StockChart` with a volume pane (`showVolume`), OHLC data grouping (`day`, `week`, `month`), multi-symbol percentage comparison (`compareSeries`), and 10 additional technical indicators (`stochastic`, `cci`, `atr`, `psar`, `ichimoku`, `pivotPoints`, `awesomeOscillator`, `accelerationBands`, `obv`, `cumulativeSum`).
 - **react, digest, cli, storybook:** Added `BeeswarmChart`, `RaincloudChart`, `IcicleChart` (with `FlameChart` flame-graph mode and click-to-zoom subtree navigation), `WaffleChart`, `UnitChart` (`pictogram` and `parliament` variants), and `PolarAreaChart`, along with `ChartSpec` kinds, fixtures, `specToTsx()`, and Braille previews.
 - **react:** Cartesian charts: `StreamgraphChart`, `RangeAreaChart`, `ColumnRangeChart`, `ParetoChart`, `VariwideChart`, `MarimekkoChart`, `WindbarbChart`, `VectorChart`, `ParallelCoordinatesChart`, `TilemapChart`, `TimelineChart`, and `Bar3DChart`.
 - **react:** Proportional and graph charts: `PyramidChart`, `VariablePieChart`, `Pie3DChart`, `VennChart`, `WordCloudChart`, `PictorialChart`, `PackedBubbleChart`, `NetworkGraph`, `OrganizationChart`, `ArcDiagramChart`, `DependencyWheelChart`, and `DrilldownChart`.

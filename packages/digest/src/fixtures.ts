@@ -743,6 +743,46 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "stock-technical-suite",
+    wave: "Highcharts Stock",
+    category: "Statistical & Financial",
+    title: "Stock Volume, Grouping & Technical Indicators",
+    summary: "StockChart with volume pane, Ichimoku, PSAR, Stochastic, CCI, ATR, Awesome Oscillator, OBV, and data grouping.",
+    spec: {
+      id: "stock-technical-suite",
+      kind: "stock",
+      title: "GLMR Equity — Volume & Extended Indicators",
+      height: 500,
+      showVolume: true,
+      data: Array.from({ length: 36 }, (_, i) => {
+        const base = 148 + Math.sin(i / 4) * 9 + i * 0.55;
+        return {
+          date: `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+          open: Number((base - 1.2).toFixed(2)),
+          high: Number((base + 2.6).toFixed(2)),
+          low: Number((base - 2.1).toFixed(2)),
+          close: Number((base + Math.cos(i / 3) * 1.9).toFixed(2)),
+          volume: 140_000 + Math.round(Math.abs(Math.sin(i)) * 85_000)
+        };
+      }),
+      x: { field: "date" },
+      y: { unit: "USD", format: "currency" },
+      indicators: ["ichimoku", "psar", "stochastic", "atr", "obv"],
+      series: [
+        {
+          id: "price",
+          mark: "candlestick",
+          key: "close",
+          openKey: "open",
+          highKey: "high",
+          lowKey: "low",
+          closeKey: "close",
+          label: "GLMR"
+        }
+      ]
+    }
+  },
+  {
     id: "map-global-revenue",
     wave: "Highcharts Maps",
     category: "Hierarchical & Flow",

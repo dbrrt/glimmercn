@@ -14,13 +14,16 @@ const STOCK_DATA = Array.from({ length: 36 }, (_, i) => {
   const close = Number((base + Math.cos(i / 3) * 2.1).toFixed(2));
   const high = Number((Math.max(open, close) + 2.4).toFixed(2));
   const low = Number((Math.min(open, close) - 2.1).toFixed(2));
+  const d = new Date(Date.UTC(2026, 0, 1 + i));
   return {
-    date: `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+    date: d.toISOString().slice(0, 10),
     open,
     high,
     low,
     close,
-    volume: 120_000 + i * 4_500
+    ndx: Number((base * 1.04 + Math.cos(i / 5) * 6).toFixed(2)),
+    spx: Number((base * 0.96 + i * 0.35).toFixed(2)),
+    volume: 120_000 + i * 4_500 + (i % 3) * 18_000
   };
 });
 
@@ -85,6 +88,58 @@ export const HeikinAshiAndKagiAndRenko: Story = {
         data={STOCK_DATA}
         width={args.width}
         height={300}
+        theme={args.theme}
+      />
+    </div>
+  )
+};
+
+export const VolumeAndExtendedIndicators: Story = {
+  render: (args) => (
+    <div style={{ display: "grid", gap: 16 }}>
+      <StockChart
+        title="Ichimoku Cloud, PSAR, Volume, Stochastic & ATR"
+        data={STOCK_DATA}
+        width={args.width}
+        height={540}
+        showVolume
+        indicators={["ichimoku", "psar", "stochastic", "atr"]}
+        theme={args.theme}
+      />
+      <StockChart
+        title="Acceleration Bands, Pivot Points, CCI, Awesome Oscillator, OBV & CumSum"
+        data={STOCK_DATA}
+        width={args.width}
+        height={560}
+        indicators={["accelerationBands", "pivotPoints", "cci", "awesomeOscillator", "obv", "cumulativeSum"]}
+        theme={args.theme}
+      />
+    </div>
+  )
+};
+
+export const MultiSymbolCompareAndDataGrouping: Story = {
+  render: (args) => (
+    <div style={{ display: "grid", gap: 16 }}>
+      <StockChart
+        title="Multi-Symbol % Compare (GLMR vs NDX vs SPX)"
+        data={STOCK_DATA}
+        width={args.width}
+        height={400}
+        comparePercent
+        compareSeries={[
+          { field: "ndx", label: "NDX", color: "#f97316" },
+          { field: "spx", label: "SPX", color: "#10b981" }
+        ]}
+        theme={args.theme}
+      />
+      <StockChart
+        title="Weekly Grouped OHLC + Volume"
+        data={STOCK_DATA}
+        width={args.width}
+        height={420}
+        dataGrouping="week"
+        showVolume
         theme={args.theme}
       />
     </div>

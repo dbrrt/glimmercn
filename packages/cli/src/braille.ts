@@ -11,9 +11,11 @@ import {
   flattenGanttTasks,
   formatValue,
   geoCentroid,
+  groupOhlcBars,
   hierarchy,
   isFiniteNumber,
   kernelDensityEstimate,
+  normalizePercentChange,
   packLayout,
   partitionLayout,
   pieLayout,
@@ -1137,6 +1139,140 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
+  if (spec.kind === "stock") {
+    const rawRows = spec.data as readonly Record<string, unknown>[];
+    const xKey = spec.x?.field ?? "date";
+    const s0 = spec.series[0];
+    const openKey = s0?.openKey ?? "open";
+    const highKey = s0?.highKey ?? "high";
+    const lowKey = s0?.lowKey ?? "low";
+    const closeKey = s0?.closeKey ?? (typeof s0?.key === "string" ? s0.key : "close");
+    const rows =
+      spec.dataGrouping && spec.dataGrouping !== "none"
+        ? groupOhlcBars(rawRows, {
+            xField: xKey,
+            openField: openKey,
+            highField: highKey,
+            lowField: lowKey,
+            closeField: closeKey,
+            unit: spec.dataGrouping
+          })
+        : rawRows;
+    const nBars = rows.length;
+    if (nBars === 0) {
+      const emptyLines = canvas.toLines().map((l) => `       │${l}│`);
+      return [header, `       ┌${"─".repeat(cols)}┐`, ...emptyLines, `       └${"─".repeat(cols)}┘`, "       (empty dataset)"].join("\n");
+    }
+
+    const hasVol = Boolean(spec.showVolume && rows.some((r) => isFiniteNumber(r.volume)));
+    const priceH = hasVol ? Math.floor(h * 0.72) : h;
+    const compareMode = Boolean(spec.comparePercent || spec.series.length > 1);
+
+    if (compareMode) {
+      const allSeries = [
+        { key: closeKey, label: s0?.label ?? closeKey },
+        ...spec.series.slice(1).map((s) => ({
+          key: typeof s.key === "string" ? s.key : "close",
+          label: s.label ?? (typeof s.key === "string" ? s.key : "compare")
+        }))
+      ];
+      const pctLists = allSeries.map((s) =>
+        normalizePercentChange(
+          rows.map((r) => {
+            const v = r[s.key];
+            return isFiniteNumber(v) ? v : null;
+          })
+        )
+      );
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const list of pctLists) {
+        for (const v of list) {
+          if (v !== null) {
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+      }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        lo = -5;
+        hi = 5;
+      } else if (lo === hi) {
+        lo -= 1;
+        hi += 1;
+      }
+      const mapX = (i: number) => (nBars <= 1 ? w / 2 : (i / (nBars - 1)) * w);
+      const mapY = (v: number) => priceH - ((v - lo) / (hi - lo)) * priceH;
+      for (const list of pctLists) {
+        for (let i = 0; i < list.length - 1; i++) {
+          const a = list[i];
+          const b = list[i + 1];
+          if (a !== null && a !== undefined && b !== null && b !== undefined) {
+            canvas.drawLine(mapX(i), mapY(a), mapX(i + 1), mapY(b));
+          }
+        }
+      }
+    } else {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const r of rows) {
+        const c = isFiniteNumber(r[closeKey]) ? r[closeKey] : 0;
+        const hVal = isFiniteNumber(r[highKey]) ? r[highKey] : c;
+        const lVal = isFiniteNumber(r[lowKey]) ? r[lowKey] : c;
+        if (lVal < lo) lo = lVal;
+        if (hVal > hi) hi = hVal;
+      }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        lo = 0;
+        hi = 100;
+      } else if (lo === hi) {
+        lo -= 1;
+        hi += 1;
+      }
+      const mapY = (v: number) => priceH - ((v - lo) / (hi - lo)) * priceH;
+      const step = w / Math.max(1, nBars);
+      const bw = Math.max(2, step * 0.5);
+      for (let i = 0; i < nBars; i++) {
+        const r = rows[i]!;
+        const c = isFiniteNumber(r[closeKey]) ? r[closeKey] : 0;
+        const o = isFiniteNumber(r[openKey]) ? r[openKey] : c;
+        const hVal = isFiniteNumber(r[highKey]) ? r[highKey] : Math.max(o, c);
+        const lVal = isFiniteNumber(r[lowKey]) ? r[lowKey] : Math.min(o, c);
+        const cx = (i + 0.5) * step;
+        canvas.drawLine(cx, mapY(hVal), cx, mapY(lVal));
+        canvas.fillRect(cx - bw / 2, mapY(o), cx + bw / 2, mapY(c));
+      }
+    }
+
+    if (hasVol) {
+      const maxVol = Math.max(1, ...rows.map((r) => (isFiniteNumber(r.volume) ? r.volume : 0)));
+      const volTop = priceH + 3;
+      const volH = Math.max(4, h - volTop);
+      const step = w / Math.max(1, nBars);
+      const bw = Math.max(2, step * 0.5);
+      for (let i = 0; i < nBars; i++) {
+        const vol = isFiniteNumber(rows[i]!.volume) ? (rows[i]!.volume as number) : 0;
+        const barH = (vol / maxVol) * volH;
+        const cx = (i + 0.5) * step;
+        canvas.fillRect(cx - bw / 2, h - barH, cx + bw / 2, h);
+      }
+    }
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const indNote =
+      spec.indicators && spec.indicators.length > 0
+        ? `Indicators: ${spec.indicators.join(", ")}`
+        : "Price";
+    const grpNote = spec.dataGrouping && spec.dataGrouping !== "none" ? ` | Group: ${spec.dataGrouping}` : "";
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${indNote}${hasVol ? " + Volume" : ""}${grpNote}`
+    ].join("\n");
+  }
+
   // Cartesian / Funnel / Heatmap / Bullet / Sparkline / Stock / Core Cartesian
   const n = spec.data.length;
   if (n === 0) {
@@ -1203,8 +1339,7 @@ export function renderBrailleChart<T = Record<string, unknown>>(
           s.mark === "ohlc" ||
           s.mark === "hollowCandlestick" ||
           s.mark === "heikinAshi" ||
-          spec.kind === "candlestick" ||
-          spec.kind === "stock"
+          spec.kind === "candlestick"
         ) {
           pushY(readNum(row, (s.highKey ?? "high") as SeriesEncoding<T>["key"], i));
           pushY(readNum(row, (s.lowKey ?? "low") as SeriesEncoding<T>["key"], i));
@@ -1254,10 +1389,7 @@ export function renderBrailleChart<T = Record<string, unknown>>(
         s.mark === "ohlc" ||
         s.mark === "hollowCandlestick" ||
         s.mark === "heikinAshi" ||
-        spec.kind === "candlestick" ||
-        (spec.kind === "stock" &&
-          s.mark !== "line" &&
-          s.mark !== "area")
+        spec.kind === "candlestick"
       ) {
         const step = w / Math.max(1, n);
         const bw = Math.max(2, step * 0.5);

@@ -694,9 +694,20 @@ export function extractChartSpec(
             ? "kagi"
             : element.type === RenkoChart
               ? "renko"
-              : typeof p.defaultMode === "string"
-                ? (p.defaultMode as ChartSpec["series"][number]["mark"])
-                : "candlestick";
+              : typeof p.defaultSeriesMode === "string"
+                ? (p.defaultSeriesMode as ChartSpec["series"][number]["mark"])
+                : typeof p.defaultMode === "string"
+                  ? (p.defaultMode as ChartSpec["series"][number]["mark"])
+                  : "candlestick";
+    const compareSeries = Array.isArray(p.compareSeries)
+      ? (p.compareSeries as readonly { id?: string; field: string; label?: string; color?: string }[]).map((cs) => ({
+          id: cs.id ?? cs.field,
+          mark: "line" as const,
+          key: cs.field,
+          ...(cs.label ? { label: cs.label } : {}),
+          ...(cs.color ? { color: cs.color } : {})
+        }))
+      : [];
     return {
       ...(id ? { id } : {}),
       kind: "stock",
@@ -712,14 +723,20 @@ export function extractChartSpec(
           highKey: highField,
           lowKey: lowField,
           closeKey: closeField
-        }
+        },
+        ...compareSeries
       ],
       ...(Array.isArray(p.indicators)
         ? { indicators: p.indicators as ChartSpec["indicators"] }
         : {}),
       ...(Array.isArray(p.stockFlags)
         ? { stockFlags: p.stockFlags as ChartSpec["stockFlags"] }
-        : {})
+        : {}),
+      ...(typeof p.showVolume === "boolean" ? { showVolume: p.showVolume } : {}),
+      ...(typeof p.dataGrouping === "string"
+        ? { dataGrouping: p.dataGrouping as ChartSpec["dataGrouping"] }
+        : {}),
+      ...(typeof p.comparePercent === "boolean" ? { comparePercent: p.comparePercent } : {})
     };
   }
 

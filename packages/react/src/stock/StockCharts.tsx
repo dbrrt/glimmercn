@@ -1,23 +1,35 @@
 import React, { useMemo, useState } from "react";
 import {
   areaPath,
+  computeAccelerationBands,
+  computeATR,
+  computeAwesomeOscillator,
   computeBollingerBands,
+  computeCCI,
+  computeCumulativeSum,
   computeEMA,
   computeHeikinAshi,
+  computeIchimoku,
   computeKagi,
   computeMACD,
+  computeOBV,
+  computePivotPoints,
   computePointAndFigure,
+  computePSAR,
   computeRenko,
   computeRSI,
   computeSMA,
+  computeStochastic,
   computeVWAP,
   formatValue,
+  groupOhlcBars,
   isFiniteNumber,
   linePath,
   niceTicks,
   normalizePercentChange,
   scaleLinear,
-  type OhlcBar
+  type OhlcBar,
+  type StockDataGrouping
 } from "@glimmercn/primitives";
 import {
   computeChartDigest,
@@ -46,6 +58,14 @@ export type StockSeriesMode =
 
 export type StockRangePreset = "1M" | "3M" | "6M" | "YTD" | "1Y" | "All";
 
+export interface StockCompareSeries {
+  readonly id?: string;
+  readonly field: string;
+  readonly label?: string;
+  readonly color?: string;
+  readonly data?: readonly Record<string, unknown>[];
+}
+
 export interface StockChartProps<TDatum = Record<string, unknown>> {
   readonly id?: string;
   readonly title?: string;
@@ -60,7 +80,11 @@ export interface StockChartProps<TDatum = Record<string, unknown>> {
   readonly defaultSeriesMode?: StockSeriesMode;
   readonly indicators?: readonly StockIndicatorType[];
   readonly stockFlags?: readonly StockFlagSpec[];
+  readonly compareSeries?: readonly StockCompareSeries[];
   readonly comparePercent?: boolean;
+  readonly showVolume?: boolean;
+  readonly dataGrouping?: StockDataGrouping;
+  readonly showGroupingSelector?: boolean;
   readonly showRangeSelector?: boolean;
   readonly showNavigator?: boolean;
   readonly width?: number;
@@ -160,7 +184,24 @@ export function StockChart<TDatum = Record<string, unknown>>(
 
   const [activePreset, setActivePreset] = useState<StockRangePreset>("All");
   const [rangeIndices, setRangeIndices] = useState<readonly [number, number] | null>(null);
-  const [comparePct, setComparePct] = useState<boolean>(props.comparePercent ?? false);
+  const [grouping, setGrouping] = useState<StockDataGrouping>(
+    props.dataGrouping ?? props._specOverride?.dataGrouping ?? "none"
+  );
+
+  const compareSeriesList = useMemo<readonly StockCompareSeries[]>(() => {
+    if (props.compareSeries && props.compareSeries.length > 0) return props.compareSeries;
+    const extraSpecSeries = props._specOverride?.series.slice(1) ?? [];
+    return extraSpecSeries.map((s) => ({
+      ...(s.id ? { id: s.id } : {}),
+      field: typeof s.key === "string" ? s.key : "close",
+      ...(s.label ? { label: s.label } : {}),
+      ...(s.color ? { color: s.color } : {})
+    }));
+  }, [props.compareSeries, props._specOverride]);
+
+  const [comparePct, setComparePct] = useState<boolean>(
+    props.comparePercent ?? props._specOverride?.comparePercent ?? compareSeriesList.length > 0
+  );
   const [seriesMode, setSeriesMode] = useState<StockSeriesMode>(
     props.defaultSeriesMode ?? inferModeFromSpec(props._specOverride)
   );
@@ -170,10 +211,26 @@ export function StockChart<TDatum = Record<string, unknown>>(
   const flags: readonly StockFlagSpec[] =
     props.stockFlags ?? props._specOverride?.stockFlags ?? [];
 
-  const totalCount = specData.length;
+  const groupedData = useMemo(
+    () =>
+      grouping === "none"
+        ? specData
+        : groupOhlcBars(specData, {
+            xField,
+            openField,
+            highField,
+            lowField,
+            closeField,
+            volumeField,
+            unit: grouping
+          }),
+    [specData, grouping, xField, openField, highField, lowField, closeField, volumeField]
+  );
+
+  const totalCount = groupedData.length;
   const startIdx = Math.max(0, Math.min(totalCount - 1, rangeIndices?.[0] ?? 0));
   const endIdx = Math.max(startIdx, Math.min(totalCount - 1, rangeIndices?.[1] ?? Math.max(0, totalCount - 1)));
-  const visibleRows = totalCount > 0 ? specData.slice(startIdx, endIdx + 1) : [];
+  const visibleRows = totalCount > 0 ? groupedData.slice(startIdx, endIdx + 1) : [];
 
   const spec = useMemo<ChartSpec<Record<string, unknown>>>(
     () =>
@@ -185,6 +242,9 @@ export function StockChart<TDatum = Record<string, unknown>>(
         x: { field: xField },
         ...(activeIndicators.length > 0 ? { indicators: activeIndicators } : {}),
         ...(flags.length > 0 ? { stockFlags: flags } : {}),
+        ...(props.showVolume !== undefined ? { showVolume: props.showVolume } : {}),
+        ...(grouping !== "none" ? { dataGrouping: grouping } : {}),
+        ...(comparePct ? { comparePercent: true } : {}),
         series: [
           {
             id: closeField,
@@ -194,22 +254,33 @@ export function StockChart<TDatum = Record<string, unknown>>(
             highKey: highField,
             lowKey: lowField,
             closeKey: closeField
-          }
+          },
+          ...compareSeriesList.map((cs) => ({
+            id: cs.id ?? cs.field,
+            mark: "line" as const,
+            key: cs.field,
+            ...(cs.label ? { label: cs.label } : {}),
+            ...(cs.color ? { color: cs.color } : {})
+          }))
         ]
       },
     [
       props._specOverride,
       props.id,
       props.title,
+      props.showVolume,
       specData,
       xField,
       activeIndicators,
       flags,
+      grouping,
+      comparePct,
       closeField,
       seriesMode,
       openField,
       highField,
-      lowField
+      lowField,
+      compareSeriesList
     ]
   );
 
@@ -219,9 +290,51 @@ export function StockChart<TDatum = Record<string, unknown>>(
     [props.theme, spec.theme]
   );
 
+  const rawBars: OhlcBar[] = useMemo(
+    () =>
+      visibleRows.map((r) => {
+        const c = num(r, closeField);
+        const o = r[openField] !== undefined ? num(r, openField, c) : c;
+        const h = r[highField] !== undefined ? num(r, highField, Math.max(o, c)) : Math.max(o, c);
+        const l = r[lowField] !== undefined ? num(r, lowField, Math.min(o, c)) : Math.min(o, c);
+        const v = r[volumeField] !== undefined ? num(r, volumeField, 0) : undefined;
+        return {
+          open: o,
+          high: Math.max(h, o, c),
+          low: Math.min(l, o, c),
+          close: c,
+          ...(v !== undefined ? { volume: v } : {})
+        };
+      }),
+    [visibleRows, closeField, openField, highField, lowField, volumeField]
+  );
+
+  const hasVolumeData = useMemo(
+    () => visibleRows.some((r) => isFiniteNumber(r[volumeField])),
+    [visibleRows, volumeField]
+  );
+  const showVolumePane =
+    (props.showVolume ?? props._specOverride?.showVolume ?? false) && hasVolumeData;
+
   const hasRsi = activeIndicators.includes("rsi");
   const hasMacd = activeIndicators.includes("macd");
-  const subPaneCount = (hasRsi ? 1 : 0) + (hasMacd ? 1 : 0);
+  const hasStochastic = activeIndicators.includes("stochastic");
+  const hasCci = activeIndicators.includes("cci");
+  const hasAtr = activeIndicators.includes("atr");
+  const hasAwesome = activeIndicators.includes("awesomeOscillator");
+  const hasObv = activeIndicators.includes("obv");
+  const hasCumSum = activeIndicators.includes("cumulativeSum");
+
+  const subPaneCount =
+    (showVolumePane ? 1 : 0) +
+    (hasRsi ? 1 : 0) +
+    (hasMacd ? 1 : 0) +
+    (hasStochastic ? 1 : 0) +
+    (hasCci ? 1 : 0) +
+    (hasAtr ? 1 : 0) +
+    (hasAwesome ? 1 : 0) +
+    (hasObv ? 1 : 0) +
+    (hasCumSum ? 1 : 0);
   const navigatorH = props.showNavigator !== false && totalCount > 2 ? 40 : 0;
 
   const viewport = useMemo(
@@ -236,25 +349,6 @@ export function StockChart<TDatum = Record<string, unknown>>(
     [width, height, navigatorH]
   );
 
-  const rawBars: OhlcBar[] = useMemo(
-    () =>
-      visibleRows.map((r) => {
-        const c = num(r, closeField);
-        const o = r[openField] !== undefined ? num(r, openField, c) : c;
-        const h = r[highField] !== undefined ? num(r, highField, Math.max(o, c)) : Math.max(o, c);
-        const l = r[lowField] !== undefined ? num(r, lowField, Math.min(o, c)) : Math.min(o, c);
-        const v = r[volumeField] !== undefined ? num(r, volumeField, 1) : undefined;
-        return {
-          open: o,
-          high: Math.max(h, o, c),
-          low: Math.min(l, o, c),
-          close: c,
-          ...(v !== undefined ? { volume: v } : {})
-        };
-      }),
-    [visibleRows, closeField, openField, highField, lowField, volumeField]
-  );
-
   const displayBars: OhlcBar[] = useMemo(() => {
     if (seriesMode === "heikinAshi") return computeHeikinAshi(rawBars);
     return rawBars;
@@ -265,6 +359,34 @@ export function StockChart<TDatum = Record<string, unknown>>(
     () => (comparePct ? normalizePercentChange(closes) : null),
     [comparePct, closes]
   );
+
+  const compareSeriesAligned = useMemo(() => {
+    if (compareSeriesList.length === 0) return [];
+    return compareSeriesList.map((cs, csIdx) => {
+      const externalByDate = cs.data
+        ? new Map(cs.data.map((r) => [String(r[xField] ?? ""), num(r, cs.field, NaN)]))
+        : null;
+      const rawValues = visibleRows.map((row, idx) => {
+        if (cs.data) {
+          const byDate = externalByDate?.get(String(row[xField] ?? ""));
+          if (byDate !== undefined && Number.isFinite(byDate)) return byDate;
+          const byIdx = cs.data[startIdx + idx]?.[cs.field];
+          return isFiniteNumber(byIdx) ? byIdx : null;
+        }
+        const v = row[cs.field];
+        return isFiniteNumber(v) ? v : null;
+      });
+      const pctValues = comparePct ? normalizePercentChange(rawValues) : null;
+      return {
+        id: cs.id ?? cs.field,
+        field: cs.field,
+        label: cs.label ?? cs.field,
+        color: cs.color ?? themeTokens.palette[(csIdx + 1) % themeTokens.palette.length] ?? "#f97316",
+        rawValues,
+        pctValues
+      };
+    });
+  }, [compareSeriesList, visibleRows, xField, startIdx, comparePct, themeTokens.palette]);
 
   const smaValues = useMemo(
     () => (activeIndicators.includes("sma") && !comparePct ? computeSMA(closes, 14) : null),
@@ -277,27 +399,92 @@ export function StockChart<TDatum = Record<string, unknown>>(
   const bbValues = useMemo(
     () =>
       activeIndicators.includes("bollinger") && !comparePct
-        ? computeBollingerBands(closes, 20, 2)
+        ? computeBollingerBands(closes, Math.min(20, Math.max(2, closes.length - 1)), 2)
         : null,
     [activeIndicators, comparePct, closes]
+  );
+  const accelValues = useMemo(
+    () =>
+      activeIndicators.includes("accelerationBands") && !comparePct
+        ? computeAccelerationBands(displayBars, Math.min(20, Math.max(2, displayBars.length - 1)), 4)
+        : null,
+    [activeIndicators, comparePct, displayBars]
   );
   const vwapValues = useMemo(
     () => (activeIndicators.includes("vwap") && !comparePct ? computeVWAP(displayBars) : null),
     [activeIndicators, comparePct, displayBars]
   );
+  const psarValues = useMemo(
+    () => (activeIndicators.includes("psar") && !comparePct ? computePSAR(displayBars) : null),
+    [activeIndicators, comparePct, displayBars]
+  );
+  const ichimokuValues = useMemo(() => {
+    if (!activeIndicators.includes("ichimoku") || comparePct) return null;
+    const n = displayBars.length;
+    const tP = n >= 52 ? 9 : Math.max(2, Math.floor(n * 0.2));
+    const kP = n >= 52 ? 26 : Math.max(tP + 1, Math.floor(n * 0.4));
+    const bP = n >= 52 ? 52 : Math.max(kP + 1, Math.floor(n * 0.65));
+    return computeIchimoku(displayBars, tP, kP, bP, 0);
+  }, [activeIndicators, comparePct, displayBars]);
+  const pivotValues = useMemo(() => {
+    if (!activeIndicators.includes("pivotPoints") || comparePct) return null;
+    const block = Math.max(1, Math.floor(displayBars.length / 4));
+    return computePivotPoints(displayBars, block);
+  }, [activeIndicators, comparePct, displayBars]);
+
   const rsiValues = useMemo(
-    () => (hasRsi ? computeRSI(closes, 14) : null),
+    () => (hasRsi ? computeRSI(closes, Math.min(14, Math.max(2, closes.length - 2))) : null),
     [hasRsi, closes]
   );
   const macdValues = useMemo(
     () => (hasMacd ? computeMACD(closes, 12, 26, 9) : null),
     [hasMacd, closes]
   );
+  const stochasticValues = useMemo(
+    () =>
+      hasStochastic
+        ? computeStochastic(displayBars, Math.min(14, Math.max(2, displayBars.length - 1)), 3)
+        : null,
+    [hasStochastic, displayBars]
+  );
+  const cciValues = useMemo(
+    () =>
+      hasCci
+        ? computeCCI(displayBars, Math.min(20, Math.max(2, Math.floor(displayBars.length / 2))))
+        : null,
+    [hasCci, displayBars]
+  );
+  const atrValues = useMemo(
+    () =>
+      hasAtr
+        ? computeATR(displayBars, Math.min(14, Math.max(2, Math.floor(displayBars.length / 2))))
+        : null,
+    [hasAtr, displayBars]
+  );
+  const awesomeValues = useMemo(() => {
+    if (!hasAwesome) return null;
+    const n = displayBars.length;
+    const fast = n >= 40 ? 5 : Math.max(2, Math.floor(n * 0.15));
+    const slow = n >= 40 ? 34 : Math.max(fast + 2, Math.floor(n * 0.55));
+    return computeAwesomeOscillator(displayBars, fast, slow);
+  }, [hasAwesome, displayBars]);
+  const obvValues = useMemo(
+    () => (hasObv ? computeOBV(displayBars) : null),
+    [hasObv, displayBars]
+  );
+  const cumSumValues = useMemo(
+    () => (hasCumSum ? computeCumulativeSum(closes) : null),
+    [hasCumSum, closes]
+  );
 
-  const subPaneGap = 12;
-  const subPaneH = subPaneCount > 0 ? Math.max(44, Math.min(72, viewport.plotBox.height * 0.22)) : 0;
+  const subPaneGap = 10;
+  const maxSubTotalH = Math.max(60, viewport.plotBox.height * 0.52);
+  const subPaneH =
+    subPaneCount > 0
+      ? Math.max(26, Math.min(68, (maxSubTotalH - subPaneCount * subPaneGap) / subPaneCount))
+      : 0;
   const mainPlotH = Math.max(
-    60,
+    80,
     viewport.plotBox.height - subPaneCount * (subPaneH + subPaneGap)
   );
   const plotW = Math.max(1, viewport.plotBox.width);
@@ -311,15 +498,65 @@ export function StockChart<TDatum = Record<string, unknown>>(
         if (v > maxY) maxY = v;
       }
     }
+    for (const cs of compareSeriesAligned) {
+      for (const v of cs.pctValues ?? []) {
+        if (v !== null) {
+          if (v < minY) minY = v;
+          if (v > maxY) maxY = v;
+        }
+      }
+    }
   } else {
     for (const b of displayBars) {
       if (b.low < minY) minY = b.low;
       if (b.high > maxY) maxY = b.high;
     }
+    for (const cs of compareSeriesAligned) {
+      for (const v of cs.rawValues) {
+        if (v !== null) {
+          if (v < minY) minY = v;
+          if (v > maxY) maxY = v;
+        }
+      }
+    }
     if (bbValues) {
       for (const p of bbValues) {
         if (p.lower !== null && p.lower < minY) minY = p.lower;
         if (p.upper !== null && p.upper > maxY) maxY = p.upper;
+      }
+    }
+    if (accelValues) {
+      for (const p of accelValues) {
+        if (p.lower !== null && p.lower < minY) minY = p.lower;
+        if (p.upper !== null && p.upper > maxY) maxY = p.upper;
+      }
+    }
+    if (psarValues) {
+      for (const p of psarValues) {
+        if (p.value !== null) {
+          if (p.value < minY) minY = p.value;
+          if (p.value > maxY) maxY = p.value;
+        }
+      }
+    }
+    if (ichimokuValues) {
+      for (const p of ichimokuValues) {
+        for (const v of [p.tenkan, p.kijun, p.senkouA, p.senkouB]) {
+          if (v !== null) {
+            if (v < minY) minY = v;
+            if (v > maxY) maxY = v;
+          }
+        }
+      }
+    }
+    if (pivotValues) {
+      for (const p of pivotValues) {
+        for (const v of [p.r2, p.s2, p.pivot]) {
+          if (v !== null) {
+            if (v < minY) minY = v;
+            if (v > maxY) maxY = v;
+          }
+        }
       }
     }
   }
@@ -360,8 +597,8 @@ export function StockChart<TDatum = Record<string, unknown>>(
 
   // Navigator mini sparkline
   const allCloses = useMemo(
-    () => specData.map((r) => num(r, closeField)),
-    [specData, closeField]
+    () => groupedData.map((r) => num(r, closeField)),
+    [groupedData, closeField]
   );
   const navMin = allCloses.length > 0 ? Math.min(...allCloses) : 0;
   const navMax = allCloses.length > 0 ? Math.max(...allCloses) : 1;
@@ -383,8 +620,14 @@ export function StockChart<TDatum = Record<string, unknown>>(
     if (preset === "All") {
       setRangeIndices(null);
     } else {
-      setRangeIndices(computeSliceForPreset(specData, xField, preset));
+      setRangeIndices(computeSliceForPreset(groupedData, xField, preset));
     }
+  };
+
+  const handleGrouping = (next: StockDataGrouping): void => {
+    setGrouping(next);
+    setRangeIndices(null);
+    setActivePreset("All");
   };
 
   const handleNavigatorShift = (deltaStart: number, deltaEnd: number): void => {
@@ -396,6 +639,12 @@ export function StockChart<TDatum = Record<string, unknown>>(
   };
 
   const presets: readonly StockRangePreset[] = ["1M", "3M", "6M", "YTD", "1Y", "All"];
+  const groupings: readonly { id: StockDataGrouping; label: string }[] = [
+    { id: "none", label: "Raw" },
+    { id: "day", label: "1D" },
+    { id: "week", label: "1W" },
+    { id: "month", label: "1M" }
+  ];
   const modes: readonly { id: StockSeriesMode; label: string }[] = [
     { id: "candlestick", label: "Candle" },
     { id: "ohlc", label: "OHLC" },
@@ -423,7 +672,7 @@ export function StockChart<TDatum = Record<string, unknown>>(
       digest={digest}
       emitDigest={props.digest !== false}
       itemCount={visibleRows.length}
-      seriesCount={1}
+      seriesCount={1 + compareSeriesAligned.length}
       onContainerMeasure={setSize}
       headerSlot={
         props.showRangeSelector !== false ? (
@@ -439,7 +688,7 @@ export function StockChart<TDatum = Record<string, unknown>>(
               fontSize: 11
             }}
           >
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
               {presets.map((p) => {
                 const active = activePreset === p && (p !== "All" || rangeIndices === null);
                 return (
@@ -464,6 +713,34 @@ export function StockChart<TDatum = Record<string, unknown>>(
                   </button>
                 );
               })}
+              {props.showGroupingSelector !== false ? (
+                <div style={{ display: "inline-flex", gap: 2, marginLeft: 4 }}>
+                  {groupings.map((g) => {
+                    const active = grouping === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        data-glimmer-stock-grouping={g.id}
+                        aria-pressed={active}
+                        onClick={() => handleGrouping(g.id)}
+                        style={{
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                          border: `1px solid ${active ? lineColor : themeTokens.gridColor}`,
+                          background: active ? "rgba(37,99,235,0.12)" : "transparent",
+                          color: active ? lineColor : themeTokens.mutedForeground,
+                          cursor: "pointer",
+                          fontSize: 10.5,
+                          fontFamily: "inherit"
+                        }}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
               <button
                 type="button"
                 data-glimmer-stock-compare="true"
@@ -523,6 +800,22 @@ export function StockChart<TDatum = Record<string, unknown>>(
           const pct = pctSeries?.[idx];
           const px = viewport.plotBox.x + xScale(idx);
           const py = viewport.plotBox.y + yScale(pct ?? bar.close);
+          const compareItems = compareSeriesAligned
+            .map((cs) => {
+              const val = comparePct ? cs.pctValues?.[idx] : cs.rawValues[idx];
+              if (val === null || val === undefined) return null;
+              return {
+                seriesId: cs.id,
+                label: cs.label,
+                color: cs.color,
+                value: val,
+                formattedValue: comparePct
+                  ? `${val >= 0 ? "+" : ""}${val.toFixed(2)}%`
+                  : formatValue(val, "number")
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null);
+
           ctx.setInteraction({
             mode: "hovering",
             activeIndex: idx,
@@ -534,17 +827,22 @@ export function StockChart<TDatum = Record<string, unknown>>(
               ? [
                   {
                     seriesId: "pct",
-                    label: "Change %",
+                    label: props.title ? "Primary %" : closeField,
                     color: lineColor,
                     value: pct,
                     formattedValue: `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`
-                  }
+                  },
+                  ...compareItems
                 ]
               : [
                   { seriesId: "open", label: "Open", color: lineColor, value: bar.open, formattedValue: formatValue(bar.open, "number") },
                   { seriesId: "high", label: "High", color: upColor, value: bar.high, formattedValue: formatValue(bar.high, "number") },
                   { seriesId: "low", label: "Low", color: downColor, value: bar.low, formattedValue: formatValue(bar.low, "number") },
-                  { seriesId: "close", label: "Close", color: bar.close >= bar.open ? upColor : downColor, value: bar.close, formattedValue: formatValue(bar.close, "number") }
+                  { seriesId: "close", label: "Close", color: bar.close >= bar.open ? upColor : downColor, value: bar.close, formattedValue: formatValue(bar.close, "number") },
+                  ...(bar.volume !== undefined
+                    ? [{ seriesId: "volume", label: "Volume", color: themeTokens.mutedForeground, value: bar.volume, formattedValue: formatValue(bar.volume, "compact") }]
+                    : []),
+                  ...compareItems
                 ]
           });
         };
@@ -684,6 +982,31 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     />
                   ) : null
                 )}
+                {compareSeriesAligned.map((cs) => (
+                  <g key={`cmp-${cs.id}`} data-glimmer-stock-compare-series={cs.field}>
+                    <path
+                      d={linePath(
+                        (cs.pctValues ?? []).map((v, i) => ({ v, i })),
+                        { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "monotoneX" }
+                      )}
+                      fill="none"
+                      stroke={cs.color}
+                      strokeWidth={1.8}
+                    />
+                    {(cs.pctValues ?? []).map((v, i) =>
+                      v !== null ? (
+                        <circle
+                          key={`cmp-pt-${cs.id}-${i}`}
+                          cx={xScale(i)}
+                          cy={yScale(v)}
+                          r={2.5}
+                          fill={cs.color}
+                          onPointerMove={() => hoverRow(i)}
+                        />
+                      ) : null
+                    )}
+                  </g>
+                ))}
               </g>
             ) : seriesMode === "line" || seriesMode === "area" ? (
               <g data-glimmer-role="series">
@@ -856,7 +1179,7 @@ export function StockChart<TDatum = Record<string, unknown>>(
               </g>
             )}
 
-            {/* Overlay Indicators: SMA, EMA, VWAP */}
+            {/* Overlay Indicators: SMA, EMA, VWAP, Acceleration Bands, Ichimoku, PSAR, Pivot Points */}
             {smaValues ? (
               <path
                 data-glimmer-indicator="sma"
@@ -893,6 +1216,161 @@ export function StockChart<TDatum = Record<string, unknown>>(
                 strokeWidth={1.5}
                 strokeDasharray="4 2"
               />
+            ) : null}
+            {accelValues ? (
+              <g data-glimmer-indicator="accelerationBands">
+                <path
+                  d={areaPath(
+                    accelValues
+                      .map((p, i) => ({ ...p, i }))
+                      .filter((p) => p.upper !== null && p.lower !== null),
+                    {
+                      x: (p) => xScale(p.i),
+                      y0: (p) => yScale(p.lower!),
+                      y1: (p) => yScale(p.upper!),
+                      curve: "monotoneX"
+                    }
+                  )}
+                  fill="#0ea5e9"
+                  fillOpacity={0.1}
+                />
+                <path
+                  d={linePath(
+                    accelValues.map((p, i) => ({ v: p.upper, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#0ea5e9"
+                  strokeWidth={1.1}
+                  strokeDasharray="3 2"
+                />
+                <path
+                  d={linePath(
+                    accelValues.map((p, i) => ({ v: p.lower, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#0ea5e9"
+                  strokeWidth={1.1}
+                  strokeDasharray="3 2"
+                />
+              </g>
+            ) : null}
+            {ichimokuValues ? (
+              <g data-glimmer-indicator="ichimoku">
+                <path
+                  d={areaPath(
+                    ichimokuValues
+                      .map((p, i) => ({ ...p, i }))
+                      .filter((p) => p.senkouA !== null && p.senkouB !== null),
+                    {
+                      x: (p) => xScale(p.i),
+                      y0: (p) => yScale(Math.min(p.senkouA!, p.senkouB!)),
+                      y1: (p) => yScale(Math.max(p.senkouA!, p.senkouB!)),
+                      curve: "monotoneX"
+                    }
+                  )}
+                  fill="#10b981"
+                  fillOpacity={0.14}
+                />
+                <path
+                  d={linePath(
+                    ichimokuValues.map((p, i) => ({ v: p.tenkan, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#0284c7"
+                  strokeWidth={1.3}
+                />
+                <path
+                  d={linePath(
+                    ichimokuValues.map((p, i) => ({ v: p.kijun, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#dc2626"
+                  strokeWidth={1.3}
+                />
+              </g>
+            ) : null}
+            {psarValues ? (
+              <g data-glimmer-indicator="psar">
+                {psarValues.map((p, i) =>
+                  p.value !== null ? (
+                    <circle
+                      key={`psar-${i}`}
+                      cx={xScale(i)}
+                      cy={yScale(p.value)}
+                      r={2.2}
+                      fill={p.trend === "up" ? upColor : downColor}
+                    />
+                  ) : null
+                )}
+              </g>
+            ) : null}
+            {pivotValues ? (
+              <g data-glimmer-indicator="pivotPoints">
+                <path
+                  d={linePath(
+                    pivotValues.map((p, i) => ({ v: p.pivot, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "stepAfter" }
+                  )}
+                  fill="none"
+                  stroke="#6366f1"
+                  strokeWidth={1.2}
+                  strokeDasharray="4 2"
+                />
+                <path
+                  d={linePath(
+                    pivotValues.map((p, i) => ({ v: p.r1, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "stepAfter" }
+                  )}
+                  fill="none"
+                  stroke={upColor}
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
+                />
+                <path
+                  d={linePath(
+                    pivotValues.map((p, i) => ({ v: p.s1, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "stepAfter" }
+                  )}
+                  fill="none"
+                  stroke={downColor}
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
+                />
+              </g>
+            ) : null}
+            {compareSeriesAligned.length > 0 && !comparePct ? (
+              <g data-glimmer-role="compare-overlay">
+                {compareSeriesAligned.map((cs) => (
+                  <path
+                    key={`cmp-raw-${cs.id}`}
+                    data-glimmer-stock-compare-series={cs.field}
+                    d={linePath(
+                      cs.rawValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "monotoneX" }
+                    )}
+                    fill="none"
+                    stroke={cs.color}
+                    strokeWidth={1.6}
+                    strokeDasharray="4 2"
+                  />
+                ))}
+              </g>
+            ) : null}
+            {compareSeriesAligned.length > 0 ? (
+              <g data-glimmer-role="stock-compare-legend" transform="translate(8, 12)">
+                {[{ label: props.title ? "Primary" : closeField, color: lineColor }, ...compareSeriesAligned].map((item, idx) => (
+                  <g key={`cleg-${idx}`} transform={`translate(${idx * 84}, 0)`}>
+                    <line x1={0} y1={-3} x2={12} y2={-3} stroke={item.color} strokeWidth={2} />
+                    <text x={16} y={0} fontSize={9.5} fill={themeTokens.foreground}>
+                      {item.label}
+                    </text>
+                  </g>
+                ))}
+              </g>
             ) : null}
 
             {/* Stock event flags */}
@@ -937,6 +1415,45 @@ export function StockChart<TDatum = Record<string, unknown>>(
               );
             })}
 
+            {/* Sub-pane: Volume */}
+            {showVolumePane ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const maxVol = Math.max(1, ...displayBars.map((b) => b.volume ?? 0));
+              const volScale = scaleLinear({ domain: [0, maxVol], range: [paneTop + subPaneH, paneTop + 12] });
+              const baseVolY = paneTop + subPaneH;
+              return (
+                <g data-glimmer-role="stock-volume-pane">
+                  <rect
+                    x={0}
+                    y={paneTop}
+                    width={plotW}
+                    height={subPaneH}
+                    fill="none"
+                    stroke={themeTokens.gridColor}
+                  />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    Volume
+                  </text>
+                  {displayBars.map((b, i) => {
+                    const vol = b.volume ?? 0;
+                    const yTop = volScale(vol);
+                    return (
+                      <rect
+                        key={`vol-${i}`}
+                        x={xScale(i) - Math.max(1.5, candleW * 0.4)}
+                        y={yTop}
+                        width={Math.max(3, candleW * 0.8)}
+                        height={Math.max(1, baseVolY - yTop)}
+                        fill={b.close >= b.open ? upColor : downColor}
+                        fillOpacity={0.55}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })() : null}
+
             {/* Sub-pane: RSI */}
             {rsiValues ? (() => {
               const paneTop = nextSubTop;
@@ -973,6 +1490,7 @@ export function StockChart<TDatum = Record<string, unknown>>(
             {/* Sub-pane: MACD */}
             {macdValues ? (() => {
               const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
               const vals = macdValues.flatMap((m) =>
                 [m.macd, m.signal, m.histogram].filter((v): v is number => v !== null)
               );
@@ -1025,6 +1543,194 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     fill="none"
                     stroke="#f97316"
                     strokeWidth={1.2}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: Stochastic */}
+            {stochasticValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const stScale = scaleLinear({ domain: [0, 100], range: [paneTop + subPaneH, paneTop] });
+              return (
+                <g data-glimmer-indicator="stochastic">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <line x1={0} y1={stScale(80)} x2={plotW} y2={stScale(80)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <line x1={0} y1={stScale(20)} x2={plotW} y2={stScale(20)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    Stoch(14,3)
+                  </text>
+                  <path
+                    d={linePath(
+                      stochasticValues.map((s, i) => ({ v: s.k, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? stScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke={lineColor}
+                    strokeWidth={1.4}
+                  />
+                  <path
+                    d={linePath(
+                      stochasticValues.map((s, i) => ({ v: s.d, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? stScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#f97316"
+                    strokeWidth={1.2}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: CCI */}
+            {cciValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const vals = cciValues.filter((v): v is number => v !== null);
+              const absMax = Math.max(150, ...vals.map((v) => Math.abs(v)));
+              const cciScale = scaleLinear({ domain: [-absMax, absMax], range: [paneTop + subPaneH, paneTop] });
+              return (
+                <g data-glimmer-indicator="cci">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <line x1={0} y1={cciScale(100)} x2={plotW} y2={cciScale(100)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <line x1={0} y1={cciScale(-100)} x2={plotW} y2={cciScale(-100)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    CCI(20)
+                  </text>
+                  <path
+                    d={linePath(
+                      cciValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? cciScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#06b6d4"
+                    strokeWidth={1.4}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: ATR */}
+            {atrValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const vals = atrValues.filter((v): v is number => v !== null);
+              const lo = vals.length > 0 ? Math.min(...vals) : 0;
+              const hi = vals.length > 0 ? Math.max(...vals) : 1;
+              const atrScale = scaleLinear({
+                domain: hi <= lo ? [lo - 1, hi + 1] : [lo * 0.9, hi * 1.05],
+                range: [paneTop + subPaneH, paneTop + 12]
+              });
+              return (
+                <g data-glimmer-indicator="atr">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    ATR(14)
+                  </text>
+                  <path
+                    d={linePath(
+                      atrValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? atrScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#f59e0b"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: Awesome Oscillator */}
+            {awesomeValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const vals = awesomeValues.filter((v): v is number => v !== null);
+              const absMax = Math.max(0.5, ...vals.map((v) => Math.abs(v)));
+              const aoScale = scaleLinear({ domain: [-absMax, absMax], range: [paneTop + subPaneH, paneTop + 12] });
+              const zeroY = aoScale(0);
+              return (
+                <g data-glimmer-indicator="awesomeOscillator">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <line x1={0} y1={zeroY} x2={plotW} y2={zeroY} stroke={themeTokens.axisColor} />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    AO
+                  </text>
+                  {awesomeValues.map((v, i) => {
+                    if (v === null) return null;
+                    const prev = i > 0 ? awesomeValues[i - 1] : null;
+                    const rising = prev === null || prev === undefined || v >= prev;
+                    const yVal = aoScale(v);
+                    return (
+                      <rect
+                        key={`ao-${i}`}
+                        x={xScale(i) - Math.max(1.5, candleW * 0.35)}
+                        y={Math.min(zeroY, yVal)}
+                        width={Math.max(3, candleW * 0.7)}
+                        height={Math.max(1, Math.abs(yVal - zeroY))}
+                        fill={rising ? upColor : downColor}
+                        fillOpacity={0.7}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: OBV */}
+            {obvValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const lo = obvValues.length > 0 ? Math.min(...obvValues) : 0;
+              const hi = obvValues.length > 0 ? Math.max(...obvValues) : 1;
+              const obvScale = scaleLinear({
+                domain: hi <= lo ? [lo - 1, hi + 1] : [lo, hi],
+                range: [paneTop + subPaneH - 2, paneTop + 12]
+              });
+              return (
+                <g data-glimmer-indicator="obv">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    OBV
+                  </text>
+                  <path
+                    d={linePath(
+                      obvValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => obvScale(d.v) }
+                    )}
+                    fill="none"
+                    stroke="#ec4899"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: Cumulative Sum */}
+            {cumSumValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const vals = cumSumValues.filter((v): v is number => v !== null);
+              const lo = vals.length > 0 ? Math.min(...vals) : 0;
+              const hi = vals.length > 0 ? Math.max(...vals) : 1;
+              const csScale = scaleLinear({
+                domain: hi <= lo ? [lo - 1, hi + 1] : [lo, hi],
+                range: [paneTop + subPaneH - 2, paneTop + 12]
+              });
+              return (
+                <g data-glimmer-indicator="cumulativeSum">
+                  <rect x={0} y={paneTop} width={plotW} height={subPaneH} fill="none" stroke={themeTokens.gridColor} />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    CumSum
+                  </text>
+                  <path
+                    d={linePath(
+                      cumSumValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? csScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#14b8a6"
+                    strokeWidth={1.5}
                   />
                 </g>
               );

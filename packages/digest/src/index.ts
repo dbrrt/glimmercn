@@ -254,7 +254,23 @@ export interface StockFlagSpec {
   readonly text?: string;
 }
 
-export type StockIndicatorType = "sma" | "ema" | "bollinger" | "rsi" | "macd" | "vwap";
+export type StockIndicatorType =
+  | "sma"
+  | "ema"
+  | "bollinger"
+  | "rsi"
+  | "macd"
+  | "vwap"
+  | "stochastic"
+  | "cci"
+  | "atr"
+  | "psar"
+  | "ichimoku"
+  | "pivotPoints"
+  | "awesomeOscillator"
+  | "accelerationBands"
+  | "obv"
+  | "cumulativeSum";
 
 export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly id?: string;
@@ -277,6 +293,9 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly tileShape?: TilemapShape;
   readonly stockFlags?: readonly StockFlagSpec[];
   readonly indicators?: readonly StockIndicatorType[];
+  readonly showVolume?: boolean;
+  readonly dataGrouping?: "none" | "day" | "week" | "month";
+  readonly comparePercent?: boolean;
   readonly icicleMode?: "icicle" | "flame";
   readonly unitVariant?: "pictogram" | "parliament";
   readonly drilldown?: Readonly<
@@ -1575,7 +1594,24 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     return `<Pie3DChart data={data}${titleProp}${heightProp} />`;
   }
   if (spec.kind === "stock") {
-    return `<StockChart data={data}${titleProp} height={${spec.height ?? 420}} />`;
+    const indProp =
+      spec.indicators && spec.indicators.length > 0
+        ? ` indicators={${JSON.stringify(spec.indicators)}}`
+        : "";
+    const volProp = spec.showVolume !== undefined ? ` showVolume={${spec.showVolume}}` : "";
+    const groupProp =
+      spec.dataGrouping && spec.dataGrouping !== "none"
+        ? ` dataGrouping=${JSON.stringify(spec.dataGrouping)}`
+        : "";
+    const compareProp = spec.comparePercent ? ` comparePercent` : "";
+    const extraCompare = spec.series.slice(1).map((s) => ({
+      field: typeof s.key === "string" ? s.key : "close",
+      ...(s.label ? { label: s.label } : {}),
+      ...(s.color ? { color: s.color } : {})
+    }));
+    const compareSeriesProp =
+      extraCompare.length > 0 ? ` compareSeries={${JSON.stringify(extraCompare)}}` : "";
+    return `<StockChart data={data}${titleProp}${indProp}${volProp}${groupProp}${compareProp}${compareSeriesProp} height={${spec.height ?? 420}} />`;
   }
   if (spec.kind === "map") {
     return `<MapChart data={data} features={geoFeatures}${titleProp}${heightProp} />`;
