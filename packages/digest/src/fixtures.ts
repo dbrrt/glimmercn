@@ -806,6 +806,31 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "map-interpolated-heatmap",
+    wave: "Highcharts Maps",
+    category: "Hierarchical & Flow",
+    title: "Interpolated Geo Heatmap & Stepped Color Axis",
+    summary: "MapChart using IDW interpolated geoheatmap mode and stepped color axis classification.",
+    spec: {
+      id: "map-interpolated-heatmap",
+      kind: "map",
+      title: "Global Latency Field (IDW Heatmap)",
+      projection: "naturalEarth",
+      colorAxisScale: "stepped",
+      colorAxisSteps: 5,
+      data: [
+        { lon: -74.0, lat: 40.7, name: "New York", value: 24 },
+        { lon: -122.4, lat: 37.8, name: "San Francisco", value: 38 },
+        { lon: 2.35, lat: 48.85, name: "Paris", value: 52 },
+        { lon: 13.4, lat: 52.52, name: "Berlin", value: 64 },
+        { lon: 139.69, lat: 35.68, name: "Tokyo", value: 88 },
+        { lon: 103.8, lat: 1.35, name: "Singapore", value: 96 }
+      ],
+      x: { field: "name" },
+      series: [{ id: "value", mark: "geoheatmap", key: "value", label: "Latency (ms)" }]
+    }
+  },
+  {
     id: "gantt-launch-roadmap",
     wave: "Highcharts Gantt",
     category: "Hierarchical & Flow",

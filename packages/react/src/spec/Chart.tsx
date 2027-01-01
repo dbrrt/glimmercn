@@ -758,6 +758,11 @@ export function extractChartSpec(
       ...(typeof p.projection === "string"
         ? { projection: p.projection as ChartSpec["projection"] }
         : {}),
+      ...(typeof p.clusterMarkers === "boolean" ? { clusterMarkers: p.clusterMarkers } : {}),
+      ...(typeof p.colorAxisScale === "string"
+        ? { colorAxisScale: p.colorAxisScale as ChartSpec["colorAxisScale"] }
+        : {}),
+      ...(typeof p.colorAxisSteps === "number" ? { colorAxisSteps: p.colorAxisSteps } : {}),
       x: { field: joinBy },
       series: [{ id: valueField, mark: mode, key: valueField }]
     };

@@ -36,6 +36,10 @@ import {
   createGeoProjection,
   geoPath,
   geoCentroid,
+  normalizeColorAxisValue,
+  clusterGeoMarkers,
+  computeIdwGrid,
+  spiderfyGeoMarkers,
   computeSMA,
   computeEMA,
   computeBollingerBands,
@@ -274,6 +278,50 @@ describe("@glimmercn/primitives", () => {
     const [lon, lat] = geoCentroid(WORLD_REGIONS_GEOJSON.features[2]!.geometry);
     expect(Number.isFinite(lon)).toBe(true);
     expect(Number.isFinite(lat)).toBe(true);
+
+    // Log and stepped color axis normalization
+    const logMid = normalizeColorAxisValue(10, 1, 100, { scale: "log" });
+    expect(logMid).toBeCloseTo(0.5, 4);
+    const stepped = normalizeColorAxisValue(49, 0, 100, { scale: "stepped", steps: 5 });
+    expect(stepped).toBeCloseTo(0.5, 4);
+
+    // Marker clustering
+    const clusters = clusterGeoMarkers(
+      [
+        { x: 100, y: 100, value: 10, label: "A", index: 0 },
+        { x: 108, y: 105, value: 20, label: "B", index: 1 },
+        { x: 250, y: 200, value: 30, label: "C", index: 2 }
+      ],
+      28
+    );
+    expect(clusters.length).toBe(2);
+    expect(clusters[0]!.count).toBe(2);
+    expect(clusters[0]!.totalValue).toBe(30);
+
+    // IDW interpolated geo heatmap grid
+    const grid = computeIdwGrid(
+      [
+        { x: 20, y: 20, value: 10 },
+        { x: 180, y: 80, value: 90 }
+      ],
+      200,
+      100,
+      { cols: 10, rows: 5 }
+    );
+    expect(grid.length).toBe(50);
+    expect(grid[0]!.value).toBeLessThan(grid[49]!.value);
+
+    // Spiderfy overlapping markers
+    const spiderfied = spiderfyGeoMarkers(
+      [
+        { x: 50, y: 50, value: 1, label: "S1", index: 0 },
+        { x: 52, y: 51, value: 2, label: "S2", index: 1 },
+        { x: 200, y: 200, value: 3, label: "Far", index: 2 }
+      ],
+      { clusterRadius: 12, spiderRadius: 20 }
+    );
+    expect(spiderfied.filter((m) => m.spiderfied).length).toBe(2);
+    expect(spiderfied.find((m) => m.point.index === 2)?.spiderfied).toBe(false);
   });
 
   it("computes financial indicators, Heikin-Ashi, Kagi, Renko, P&F, and percent normalization", () => {

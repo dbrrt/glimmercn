@@ -434,3 +434,245 @@ export const WORLD_REGIONS_GEOJSON: GeoFeatureCollection<{
     }
   ]
 };
+
+export type GeoColorAxisScale = "linear" | "log" | "stepped";
+
+export function normalizeColorAxisValue(
+  value: number,
+  minVal: number,
+  maxVal: number,
+  options?: {
+    readonly scale?: GeoColorAxisScale;
+    readonly steps?: number;
+  }
+): number {
+  if (!Number.isFinite(value) || !Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    return 0;
+  }
+  if (maxVal <= minVal) return 0.5;
+  const clamped = Math.max(minVal, Math.min(maxVal, value));
+  const scale = options?.scale ?? "linear";
+
+  let t = 0;
+  if (scale === "log") {
+    if (minVal > 0) {
+      t = Math.log(clamped / minVal) / Math.log(maxVal / minVal);
+    } else {
+      const shift = 1 - minVal;
+      t = Math.log(clamped + shift) / Math.log(maxVal + shift);
+    }
+  } else {
+    t = (clamped - minVal) / (maxVal - minVal);
+  }
+  t = Math.max(0, Math.min(1, t));
+
+  if (scale === "stepped") {
+    const steps = Math.max(2, Math.min(12, Math.round(options?.steps ?? 5)));
+    const bucket = Math.min(steps - 1, Math.floor(t * steps));
+    return bucket / (steps - 1);
+  }
+
+  return t;
+}
+
+export interface GeoMarkerPoint<T = Record<string, unknown>> {
+  readonly x: number;
+  readonly y: number;
+  readonly value: number | null;
+  readonly label: string;
+  readonly index: number;
+  readonly raw?: T;
+}
+
+export interface GeoMarkerCluster<T = Record<string, unknown>> {
+  readonly x: number;
+  readonly y: number;
+  readonly count: number;
+  readonly totalValue: number;
+  readonly items: readonly GeoMarkerPoint<T>[];
+}
+
+export function clusterGeoMarkers<T = Record<string, unknown>>(
+  points: readonly GeoMarkerPoint<T>[],
+  radiusPx = 28
+): GeoMarkerCluster<T>[] {
+  const r = Math.max(4, radiusPx);
+  const clusters: {
+    x: number;
+    y: number;
+    totalValue: number;
+    items: GeoMarkerPoint<T>[];
+  }[] = [];
+
+  for (const pt of points) {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i]!;
+      const d = Math.hypot(pt.x - c.x, pt.y - c.y);
+      if (d <= r && d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const c = clusters[bestIdx]!;
+      const nextCount = c.items.length + 1;
+      c.x = (c.x * c.items.length + pt.x) / nextCount;
+      c.y = (c.y * c.items.length + pt.y) / nextCount;
+      c.totalValue += pt.value ?? 0;
+      c.items.push(pt);
+    } else {
+      clusters.push({
+        x: pt.x,
+        y: pt.y,
+        totalValue: pt.value ?? 0,
+        items: [pt]
+      });
+    }
+  }
+
+  return clusters.map((c) => ({
+    x: c.x,
+    y: c.y,
+    count: c.items.length,
+    totalValue: c.totalValue,
+    items: c.items
+  }));
+}
+
+export interface IdwSamplePoint {
+  readonly x: number;
+  readonly y: number;
+  readonly value: number;
+}
+
+export interface IdwGridCell {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly value: number;
+  readonly t: number;
+}
+
+export function computeIdwGrid(
+  samples: readonly IdwSamplePoint[],
+  width: number,
+  height: number,
+  options?: {
+    readonly cols?: number;
+    readonly rows?: number;
+    readonly power?: number;
+    readonly minVal?: number;
+    readonly maxVal?: number;
+    readonly scale?: GeoColorAxisScale;
+    readonly steps?: number;
+  }
+): IdwGridCell[] {
+  if (samples.length === 0 || width <= 0 || height <= 0) return [];
+  const cols = Math.max(4, Math.min(60, Math.round(options?.cols ?? 24)));
+  const rows = Math.max(4, Math.min(40, Math.round(options?.rows ?? 14)));
+  const power = options?.power ?? 2;
+  const cellW = width / cols;
+  const cellH = height / rows;
+
+  let minVal = options?.minVal ?? Infinity;
+  let maxVal = options?.maxVal ?? -Infinity;
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    for (const s of samples) {
+      if (s.value < minVal) minVal = s.value;
+      if (s.value > maxVal) maxVal = s.value;
+    }
+  }
+
+  const cells: IdwGridCell[] = [];
+  for (let row = 0; row < rows; row++) {
+    const cy = (row + 0.5) * cellH;
+    for (let col = 0; col < cols; col++) {
+      const cx = (col + 0.5) * cellW;
+      let weightSum = 0;
+      let valSum = 0;
+      let exact: number | null = null;
+      for (const s of samples) {
+        const dist = Math.hypot(cx - s.x, cy - s.y);
+        if (dist < 1e-3) {
+          exact = s.value;
+          break;
+        }
+        const w = 1 / Math.pow(dist, power);
+        weightSum += w;
+        valSum += w * s.value;
+      }
+      const value = exact !== null ? exact : weightSum > 0 ? valSum / weightSum : minVal;
+      const t = normalizeColorAxisValue(value, minVal, maxVal, {
+        ...(options?.scale ? { scale: options.scale } : {}),
+        ...(options?.steps !== undefined ? { steps: options.steps } : {})
+      });
+      cells.push({
+        x: col * cellW,
+        y: row * cellH,
+        width: cellW,
+        height: cellH,
+        value,
+        t
+      });
+    }
+  }
+  return cells;
+}
+
+export interface SpiderfiedMarker<T = Record<string, unknown>> {
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly x: number;
+  readonly y: number;
+  readonly spiderfied: boolean;
+  readonly point: GeoMarkerPoint<T>;
+}
+
+export function spiderfyGeoMarkers<T = Record<string, unknown>>(
+  points: readonly GeoMarkerPoint<T>[],
+  options?: {
+    readonly clusterRadius?: number;
+    readonly spiderRadius?: number;
+  }
+): SpiderfiedMarker<T>[] {
+  const clusterRadius = Math.max(2, options?.clusterRadius ?? 12);
+  const baseRadius = Math.max(10, options?.spiderRadius ?? 22);
+  const groups = clusterGeoMarkers(points, clusterRadius);
+  const out: SpiderfiedMarker<T>[] = [];
+
+  for (const grp of groups) {
+    if (grp.items.length <= 1) {
+      const p = grp.items[0];
+      if (p) {
+        out.push({
+          anchorX: p.x,
+          anchorY: p.y,
+          x: p.x,
+          y: p.y,
+          spiderfied: false,
+          point: p
+        });
+      }
+      continue;
+    }
+    const n = grp.items.length;
+    const radius = baseRadius + Math.max(0, n - 4) * 2.5;
+    for (let i = 0; i < n; i++) {
+      const p = grp.items[i]!;
+      const angle = (2 * Math.PI * i) / n - Math.PI / 2;
+      out.push({
+        anchorX: grp.x,
+        anchorY: grp.y,
+        x: grp.x + Math.cos(angle) * radius,
+        y: grp.y + Math.sin(angle) * radius,
+        spiderfied: true,
+        point: p
+      });
+    }
+  }
+
+  return out;
+}

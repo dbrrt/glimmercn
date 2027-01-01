@@ -820,23 +820,41 @@ export function renderBrailleChart<T = Record<string, unknown>>(
         if (typeof f.properties?.code === "string") centroidByCode.set(f.properties.code, proj);
       }
     }
+    const mapMark = spec.series[0]?.mark;
+    const isSpider = mapMark === "spiderMap" || mapMark === "spider";
+    const ptCoords: (readonly [number, number])[] = [];
     for (const row of spec.data as readonly Record<string, unknown>[]) {
       if (typeof row.lon === "number" && typeof row.lat === "number") {
         const pt = projection.project(row.lon, row.lat);
-        if (pt) canvas.strokeCircle(pt[0], pt[1], 2.2);
+        if (pt) {
+          ptCoords.push(pt);
+          canvas.strokeCircle(pt[0], pt[1], 2.2);
+        }
       } else if (typeof row.from === "string" && typeof row.to === "string") {
         const a = centroidByCode.get(row.from);
         const b = centroidByCode.get(row.to);
         if (a && b) canvas.drawLine(a[0], a[1], b[0], b[1]);
       }
     }
+    if (isSpider && ptCoords.length > 1) {
+      const hub = ptCoords[0]!;
+      for (let i = 1; i < ptCoords.length; i++) {
+        canvas.drawLine(hub[0], hub[1], ptCoords[i]![0], ptCoords[i]![1]);
+      }
+    }
     const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const extras: string[] = [];
+    if (mapMark && mapMark !== "choropleth") extras.push(`Mode: ${mapMark}`);
+    if (spec.clusterMarkers) extras.push("Clusters: on");
+    if (spec.colorAxisScale && spec.colorAxisScale !== "linear") {
+      extras.push(`Scale: ${spec.colorAxisScale}`);
+    }
     return [
       header,
       `    ┌${"─".repeat(cols)}┐`,
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
-      `    Regions: ${features.length} · Projection: ${spec.projection ?? "naturalEarth"}`
+      `    Regions: ${features.length} · Projection: ${spec.projection ?? "naturalEarth"}${extras.length ? ` · ${extras.join(" · ")}` : ""}`
     ].join("\n");
   }
 

@@ -7,6 +7,7 @@ import {
   summarizeSeries,
   type CurveType,
   type GanttTaskInput,
+  type GeoColorAxisScale,
   type GeoFeature,
   type GeoProjectionType,
   type GraphLinkInput,
@@ -145,6 +146,9 @@ export type MarkType =
   | "mapline"
   | "flowmap"
   | "geoheatmap"
+  | "interpolatedHeatmap"
+  | "spiderMap"
+  | "spider"
   | "gantt"
   | "beeswarm"
   | "raincloud"
@@ -290,6 +294,9 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly ganttTasks?: readonly GanttTaskInput[];
   readonly geoFeatures?: readonly GeoFeature[];
   readonly projection?: GeoProjectionType;
+  readonly clusterMarkers?: boolean;
+  readonly colorAxisScale?: GeoColorAxisScale;
+  readonly colorAxisSteps?: number;
   readonly tileShape?: TilemapShape;
   readonly stockFlags?: readonly StockFlagSpec[];
   readonly indicators?: readonly StockIndicatorType[];
@@ -1614,7 +1621,21 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     return `<StockChart data={data}${titleProp}${indProp}${volProp}${groupProp}${compareProp}${compareSeriesProp} height={${spec.height ?? 420}} />`;
   }
   if (spec.kind === "map") {
-    return `<MapChart data={data} features={geoFeatures}${titleProp}${heightProp} />`;
+    const modeMark = spec.series[0]?.mark;
+    const modeProp =
+      modeMark && modeMark !== "choropleth" ? ` mode=${JSON.stringify(modeMark)}` : "";
+    const projProp =
+      spec.projection && spec.projection !== "naturalEarth"
+        ? ` projection=${JSON.stringify(spec.projection)}`
+        : "";
+    const clusterProp = spec.clusterMarkers ? ` clusterMarkers` : "";
+    const scaleProp =
+      spec.colorAxisScale && spec.colorAxisScale !== "linear"
+        ? ` colorAxisScale=${JSON.stringify(spec.colorAxisScale)}`
+        : "";
+    const stepsProp =
+      spec.colorAxisSteps !== undefined ? ` colorAxisSteps={${spec.colorAxisSteps}}` : "";
+    return `<MapChart data={data} features={geoFeatures}${modeProp}${projProp}${clusterProp}${scaleProp}${stepsProp}${titleProp}${heightProp} />`;
   }
   if (spec.kind === "gantt") {
     return `<GanttChart tasks={ganttTasks}${titleProp}${heightProp} />`;

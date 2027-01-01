@@ -591,6 +591,73 @@ describe("@glimmercn/react", () => {
     expect(flowView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(6);
   });
 
+  it("renders MapChart clusters, wheel/dblclick zoom, log & stepped color axes, IDW geoheatmap, and spiderMap", () => {
+    // Marker clusters + click-to-zoom + wheel/dblclick zoom + stepped color axis
+    const clusterView = render(
+      <MapChart
+        title="Clustered Map"
+        mode="mappoint"
+        clusterMarkers
+        colorAxisScale="stepped"
+        colorAxisSteps={4}
+        data={[
+          { lon: -74.0, lat: 40.7, name: "NYC", value: 100 },
+          { lon: -73.8, lat: 40.8, name: "Queens", value: 80 },
+          { lon: 139.69, lat: 35.68, name: "Tokyo", value: 200 }
+        ]}
+      />
+    );
+    const clusterEl = clusterView.container.querySelector("[data-glimmer-role='map-cluster']")!;
+    expect(clusterEl).not.toBeNull();
+    expect(clusterEl.getAttribute("data-glimmer-cluster-count")).toBe("2");
+    expect(clusterView.container.querySelectorAll("[data-glimmer-role='map-legend-step']").length).toBe(4);
+    expect(clusterView.container.querySelector("[data-glimmer-legend-scale='stepped']")).not.toBeNull();
+
+    fireEvent.click(clusterEl);
+    expect(clusterView.container.textContent).toContain("165%");
+
+    const plotArea = clusterView.container.querySelector("[data-glimmer-role='plot-area']")!;
+    fireEvent.wheel(plotArea, { deltaY: -100 });
+    expect(Number(plotArea.getAttribute("data-glimmer-zoom"))).toBeGreaterThan(1.65);
+    fireEvent.doubleClick(plotArea);
+    expect(Number(plotArea.getAttribute("data-glimmer-zoom"))).toBeGreaterThan(2);
+    cleanup();
+
+    // Interpolated geoheatmap + log color axis
+    const heatView = render(
+      <MapChart
+        title="IDW Geo Heatmap"
+        mode="interpolatedHeatmap"
+        colorAxisScale="log"
+        data={[
+          { lon: -74.0, lat: 40.7, name: "NYC", value: 10 },
+          { lon: 2.35, lat: 48.85, name: "Paris", value: 100 },
+          { lon: 139.69, lat: 35.68, name: "Tokyo", value: 1000 }
+        ]}
+      />
+    );
+    expect(heatView.container.querySelector("[data-glimmer-role='geoheatmap-grid']")).not.toBeNull();
+    expect(heatView.container.querySelectorAll("[data-glimmer-role='geoheatmap-cell']").length).toBeGreaterThan(0);
+    expect(heatView.container.querySelector("[data-glimmer-legend-scale='log']")).not.toBeNull();
+    cleanup();
+
+    // SpiderMap (hub-to-spoke + overlapping marker spiderfying)
+    const spiderView = render(
+      <MapChart
+        title="Spider Map"
+        mode="spiderMap"
+        data={[
+          { lon: 2.35, lat: 48.85, name: "Paris Hub", value: 300, hub: true },
+          { lon: -74.0, lat: 40.7, name: "NYC", value: 150 },
+          { lon: -74.02, lat: 40.72, name: "Jersey City", value: 90 }
+        ]}
+      />
+    );
+    expect(spiderView.container.querySelector("[data-glimmer-role='map-spider']")).not.toBeNull();
+    expect(spiderView.container.querySelectorAll("[data-glimmer-role='map-spoke']").length).toBeGreaterThan(0);
+    expect(spiderView.container.querySelectorAll("[data-glimmer-role='map-hub']").length).toBeGreaterThan(0);
+  });
+
   it("renders GanttChart with TreeGrid collapse, milestones, dependencies, and today marker", () => {
     const view = render(
       <GanttChart
