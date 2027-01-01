@@ -157,8 +157,8 @@ export function BumpChart<TDatum = Record<string, unknown>>(
             const py = yAt(rank);
             return (
               <g key={`rank-grid-${rank}`}>
-                <line x1={0} y1={py} x2={pw} y2={py} stroke={themeTokens.grid} strokeDasharray="3 3" />
-                <text x={-10} y={py + 4} textAnchor="end" fontSize={11} fill={themeTokens.mutedText}>
+                <line x1={0} y1={py} x2={pw} y2={py} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                <text x={-10} y={py + 4} textAnchor="end" fontSize={11} fill={themeTokens.mutedForeground}>
                   #{rank}
                 </text>
               </g>
@@ -172,7 +172,7 @@ export function BumpChart<TDatum = Record<string, unknown>>(
               y={ph + 22}
               textAnchor="middle"
               fontSize={11}
-              fill={themeTokens.mutedText}
+              fill={themeTokens.mutedForeground}
             >
               {String(r[xField] ?? i + 1)}
             </text>
@@ -224,7 +224,7 @@ export function BumpChart<TDatum = Record<string, unknown>>(
                       })
                     }
                   >
-                    <circle cx={pt.x} cy={pt.y} r={10} fill={color} stroke={themeTokens.surface} strokeWidth={2} />
+                    <circle cx={pt.x} cy={pt.y} r={10} fill={color} stroke={themeTokens.background} strokeWidth={2} />
                     <text x={pt.x} y={pt.y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={fg}>
                       {pt.rank}
                     </text>
@@ -361,7 +361,7 @@ export function PolarLineChart<TDatum = Record<string, unknown>>(
               cy={cy}
               r={maxR * t}
               fill="none"
-              stroke={themeTokens.grid}
+              stroke={themeTokens.gridColor}
               strokeDasharray="3 3"
             />
           ))}
@@ -374,8 +374,8 @@ export function PolarLineChart<TDatum = Record<string, unknown>>(
             const ly = cy + (maxR + 14) * Math.sin(rad);
             return (
               <g key={`ps-${deg}`}>
-                <line x1={cx} y1={cy} x2={x2} y2={y2} stroke={themeTokens.grid} strokeOpacity={0.7} />
-                <text x={lx} y={ly + 3.5} textAnchor="middle" fontSize={10} fill={themeTokens.mutedText}>
+                <line x1={cx} y1={cy} x2={x2} y2={y2} stroke={themeTokens.gridColor} strokeOpacity={0.7} />
+                <text x={lx} y={ly + 3.5} textAnchor="middle" fontSize={10} fill={themeTokens.mutedForeground}>
                   {deg}°
                 </text>
               </g>
@@ -552,9 +552,9 @@ export function BarRaceChart<TDatum = Record<string, unknown>>(
               type="button"
               onClick={() => setPlaying((p) => !p)}
               style={{
-                border: `1px solid ${themeTokens.border}`,
-                background: themeTokens.surface,
-                color: themeTokens.text,
+                border: `1px solid ${themeTokens.axisColor}`,
+                background: themeTokens.background,
+                color: themeTokens.foreground,
                 borderRadius: 4,
                 padding: "2px 8px",
                 cursor: "pointer",
@@ -575,7 +575,7 @@ export function BarRaceChart<TDatum = Record<string, unknown>>(
               }}
               style={{ flex: 1 }}
             />
-            <span style={{ color: themeTokens.mutedText, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ color: themeTokens.mutedForeground, fontVariantNumeric: "tabular-nums" }}>
               {activeFrame}
             </span>
           </div>
@@ -592,7 +592,7 @@ export function BarRaceChart<TDatum = Record<string, unknown>>(
             textAnchor="end"
             fontSize={Math.min(54, Math.max(24, ph * 0.22))}
             fontWeight={800}
-            fill={themeTokens.mutedText}
+            fill={themeTokens.mutedForeground}
             fillOpacity={0.22}
           >
             {activeFrame}
@@ -636,7 +636,7 @@ export function BarRaceChart<TDatum = Record<string, unknown>>(
                   textAnchor="end"
                   fontSize={11.5}
                   fontWeight={600}
-                  fill={themeTokens.text}
+                  fill={themeTokens.foreground}
                 >
                   {cat}
                 </text>
@@ -646,7 +646,7 @@ export function BarRaceChart<TDatum = Record<string, unknown>>(
                   y={y0 + bh / 2 + 4}
                   fontSize={11}
                   fontWeight={600}
-                  fill={themeTokens.mutedText}
+                  fill={themeTokens.mutedForeground}
                 >
                   {formatValue(val, "compact")}
                 </text>
@@ -793,17 +793,17 @@ export function HalfDonutChart<TDatum = Record<string, unknown>>(
                   y={ly}
                   textAnchor={lx < cx - 6 ? "end" : lx > cx + 6 ? "start" : "middle"}
                   fontSize={10.5}
-                  fill={themeTokens.mutedText}
+                  fill={themeTokens.mutedForeground}
                 >
                   {s.label}
                 </text>
               </g>
             );
           })}
-          <text x={cx} y={cy - 22} textAnchor="middle" fontSize={20} fontWeight={700} fill={themeTokens.text}>
+          <text x={cx} y={cy - 22} textAnchor="middle" fontSize={20} fontWeight={700} fill={themeTokens.foreground}>
             {props.centerValue ?? spec.centerValue ?? formatValue(total, "compact")}
           </text>
-          <text x={cx} y={cy - 4} textAnchor="middle" fontSize={11} fill={themeTokens.mutedText}>
+          <text x={cx} y={cy - 4} textAnchor="middle" fontSize={11} fill={themeTokens.mutedForeground}>
             {props.centerLabel ?? spec.centerLabel ?? "Total"}
           </text>
         </g>
@@ -1000,7 +1000,7 @@ export function NestedPieChart<TDatum = Record<string, unknown>>(
                     y={ly + 3}
                     textAnchor={lx < cx ? "end" : "start"}
                     fontSize={10}
-                    fill={themeTokens.mutedText}
+                    fill={themeTokens.mutedForeground}
                   >
                     {a.label}
                   </text>
@@ -1106,14 +1106,14 @@ export function EffectScatterChart<TDatum = Record<string, unknown>>(
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
           {yScale.ticks(5).map((t) => (
             <g key={`esy-${t}`}>
-              <line x1={0} y1={yScale(t)} x2={viewport.plotBox.width} y2={yScale(t)} stroke={themeTokens.grid} strokeDasharray="3 3" />
-              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedText}>
+              <line x1={0} y1={yScale(t)} x2={viewport.plotBox.width} y2={yScale(t)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedForeground}>
                 {formatValue(t, "compact")}
               </text>
             </g>
           ))}
           {xScale.ticks(6).map((t) => (
-            <text key={`esx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedText}>
+            <text key={`esx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedForeground}>
               {formatValue(t, "compact")}
             </text>
           ))}
@@ -1265,14 +1265,14 @@ export function ScatterRegressionChart<TDatum = Record<string, unknown>>(
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
           {yScale.ticks(5).map((t) => (
             <g key={`sry-${t}`}>
-              <line x1={0} y1={yScale(t)} x2={viewport.plotBox.width} y2={yScale(t)} stroke={themeTokens.grid} strokeDasharray="3 3" />
-              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedText}>
+              <line x1={0} y1={yScale(t)} x2={viewport.plotBox.width} y2={yScale(t)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedForeground}>
                 {formatValue(t, "compact")}
               </text>
             </g>
           ))}
           {xScale.ticks(6).map((t) => (
-            <text key={`srx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedText}>
+            <text key={`srx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedForeground}>
               {formatValue(t, "compact")}
             </text>
           ))}
@@ -1324,8 +1324,8 @@ export function ScatterRegressionChart<TDatum = Record<string, unknown>>(
               width={Math.min(viewport.plotBox.width - 20, Math.max(180, reg.equation.length * 7 + 76))}
               height={24}
               rx={5}
-              fill={themeTokens.surface}
-              stroke={themeTokens.border}
+              fill={themeTokens.background}
+              stroke={themeTokens.axisColor}
             />
             <text x={10} y={16} fontSize={11} fontWeight={600} fill={lineColor}>
               {reg.equation} · R² = {reg.rSquared.toFixed(3)}
@@ -1446,9 +1446,9 @@ export function SingleAxisScatterChart<TDatum = Record<string, unknown>>(
             const cy = (lIdx + 0.5) * laneH;
             return (
               <g key={`lane-${ln}`}>
-                <line x1={0} y1={cy} x2={pw} y2={cy} stroke={themeTokens.grid} />
+                <line x1={0} y1={cy} x2={pw} y2={cy} stroke={themeTokens.gridColor} />
                 {rowField && (
-                  <text x={-10} y={cy + 4} textAnchor="end" fontSize={11} fill={themeTokens.mutedText}>
+                  <text x={-10} y={cy + 4} textAnchor="end" fontSize={11} fill={themeTokens.mutedForeground}>
                     {ln}
                   </text>
                 )}
@@ -1460,7 +1460,7 @@ export function SingleAxisScatterChart<TDatum = Record<string, unknown>>(
             if (idx % step !== 0) return null;
             const px = xCats.length <= 1 ? pw / 2 : (idx / (xCats.length - 1)) * pw;
             return (
-              <text key={`sx-${xc}`} x={px} y={ph + 20} textAnchor="middle" fontSize={10} fill={themeTokens.mutedText}>
+              <text key={`sx-${xc}`} x={px} y={ph + 20} textAnchor="middle" fontSize={10} fill={themeTokens.mutedForeground}>
                 {xc}
               </text>
             );
@@ -1619,8 +1619,8 @@ export function ScatterMatrixChart<TDatum = Record<string, unknown>>(
                     width={cellW}
                     height={cellH}
                     rx={4}
-                    fill={themeTokens.surface}
-                    stroke={themeTokens.border}
+                    fill={themeTokens.background}
+                    stroke={themeTokens.axisColor}
                   />
                   {rIdx === cIdx ? (
                     <text
@@ -1629,7 +1629,7 @@ export function ScatterMatrixChart<TDatum = Record<string, unknown>>(
                       textAnchor="middle"
                       fontSize={12}
                       fontWeight={700}
-                      fill={themeTokens.text}
+                      fill={themeTokens.foreground}
                     >
                       {humanizeKey(rowDim)}
                     </text>
@@ -1766,7 +1766,8 @@ export function HexbinChart<TDatum = Record<string, unknown>>(
     [rows, xField, yField, hexRadius, viewport.plotBox.width, viewport.plotBox.height]
   );
 
-  const lowColor = themeTokens.theme === "dark" ? "#1e293b" : "#dbeafe";
+  const resolvedTheme = props.theme ?? spec.theme ?? "auto";
+  const lowColor = resolvedTheme === "dark" || resolvedTheme === "high-contrast" ? "#1e293b" : "#dbeafe";
   const highColor = themeTokens.palette[0] ?? "#2563eb";
 
   return (
@@ -1788,18 +1789,18 @@ export function HexbinChart<TDatum = Record<string, unknown>>(
       {(ctx) => (
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
           {yScale.ticks(4).map((t) => (
-            <text key={`hy-${t}`} x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10} fill={themeTokens.mutedText}>
+            <text key={`hy-${t}`} x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10} fill={themeTokens.mutedForeground}>
               {formatValue(t, "compact")}
             </text>
           ))}
           {xScale.ticks(5).map((t) => (
-            <text key={`hx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10} fill={themeTokens.mutedText}>
+            <text key={`hx-${t}`} x={xScale(t)} y={viewport.plotBox.height + 20} textAnchor="middle" fontSize={10} fill={themeTokens.mutedForeground}>
               {formatValue(t, "compact")}
             </text>
           ))}
           {hex.cells.map((cell, idx) => {
             const t = hex.maxCount <= 1 ? 1 : (cell.count - 1) / (hex.maxCount - 1);
-            const fill = interpolateOklch(lowColor, highColor, 0.18 + 0.82 * t);
+            const fill = interpolateOklch(lowColor, highColor)(0.18 + 0.82 * t);
             const fg = accessibleForeground(fill);
             return (
               <g
@@ -1825,7 +1826,7 @@ export function HexbinChart<TDatum = Record<string, unknown>>(
                   })
                 }
               >
-                <path d={cell.path} fill={fill} stroke={themeTokens.surface} strokeWidth={1} />
+                <path d={cell.path} fill={fill} stroke={themeTokens.background} strokeWidth={1} />
                 {(props.showCounts ?? hexRadius >= 18) && (
                   <text x={cell.cx} y={cell.cy + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill={fg}>
                     {cell.count}
@@ -1900,7 +1901,8 @@ export function PolarHeatmapChart<TDatum = Record<string, unknown>>(
   const ringStep = (outerR - holeR) / Math.max(1, radiusCats.length);
   const angleStep = (Math.PI * 2) / Math.max(1, angleCats.length);
 
-  const lowColor = themeTokens.theme === "dark" ? "#1e293b" : "#eff6ff";
+  const resolvedTheme = props.theme ?? spec.theme ?? "auto";
+  const lowColor = resolvedTheme === "dark" || resolvedTheme === "high-contrast" ? "#1e293b" : "#eff6ff";
   const highColor = themeTokens.palette[0] ?? "#2563eb";
 
   return (
@@ -1928,7 +1930,7 @@ export function PolarHeatmapChart<TDatum = Record<string, unknown>>(
             const rIdx = Math.max(0, radiusCats.indexOf(rLbl));
             const v = numAt(r, valField, 0);
             const t = maxV === minV ? 0.5 : (v - minV) / (maxV - minV);
-            const fill = interpolateOklch(lowColor, highColor, t);
+            const fill = interpolateOklch(lowColor, highColor)(t);
             const startAngle = aIdx * angleStep;
             const endAngle = (aIdx + 1) * angleStep;
             const r0 = holeR + rIdx * ringStep;
@@ -1974,7 +1976,7 @@ export function PolarHeatmapChart<TDatum = Record<string, unknown>>(
             const lx = cx + (outerR + 13) * Math.cos(mid);
             const ly = cy + (outerR + 13) * Math.sin(mid);
             return (
-              <text key={`pha-${aLbl}`} x={lx} y={ly + 3.5} textAnchor="middle" fontSize={10} fill={themeTokens.mutedText}>
+              <text key={`pha-${aLbl}`} x={lx} y={ly + 3.5} textAnchor="middle" fontSize={10} fill={themeTokens.mutedForeground}>
                 {aLbl}
               </text>
             );
@@ -2088,7 +2090,7 @@ export function CircularGraphChart(props: CircularGraphChartProps): React.ReactE
                 fill="none"
                 stroke={s.color}
                 strokeOpacity={0.34}
-                strokeWidth={Math.max(1, Math.min(3.5, Math.sqrt(lk.value ?? 1)))}
+                strokeWidth={Math.max(1, Math.min(3.5, Math.sqrt(lk.weight ?? 1)))}
               />
             );
           })}
@@ -2121,13 +2123,13 @@ export function CircularGraphChart(props: CircularGraphChartProps): React.ReactE
                   })
                 }
               >
-                <circle cx={n.px} cy={n.py} r={n.r} fill={n.color} stroke={themeTokens.surface} strokeWidth={1.5} />
+                <circle cx={n.px} cy={n.py} r={n.r} fill={n.color} stroke={themeTokens.background} strokeWidth={1.5} />
                 <text
                   x={lx}
                   y={ly + 3.5}
                   textAnchor={Math.cos(n.angle) >= 0 ? "start" : "end"}
                   fontSize={10.5}
-                  fill={themeTokens.text}
+                  fill={themeTokens.foreground}
                 >
                   {label}
                 </text>
@@ -2222,7 +2224,7 @@ export function RadialTreeChart(props: RadialTreeChartProps): React.ReactElement
                 key={`rt-lk-${idx}`}
                 d={`M${s.px.toFixed(1)},${s.py.toFixed(1)} C${c1.px.toFixed(1)},${c1.py.toFixed(1)} ${c2.px.toFixed(1)},${c2.py.toFixed(1)} ${t.px.toFixed(1)},${t.py.toFixed(1)}`}
                 fill="none"
-                stroke={themeTokens.border}
+                stroke={themeTokens.axisColor}
                 strokeWidth={1.4}
               />
             );
@@ -2258,7 +2260,7 @@ export function RadialTreeChart(props: RadialTreeChartProps): React.ReactElement
                   })
                 }
               >
-                <circle cx={p.px} cy={p.py} r={nd.depth === 0 ? 6 : 4} fill={color} stroke={themeTokens.surface} strokeWidth={1.5} />
+                <circle cx={p.px} cy={p.py} r={nd.depth === 0 ? 6 : 4} fill={color} stroke={themeTokens.background} strokeWidth={1.5} />
                 <text
                   x={nd.depth === 0 ? p.px : lx}
                   y={(nd.depth === 0 ? p.py - 10 : ly) + 3.5}
@@ -2266,7 +2268,7 @@ export function RadialTreeChart(props: RadialTreeChartProps): React.ReactElement
                     nd.depth === 0 ? "middle" : Math.cos(p.a) >= 0 ? (isLeaf ? "start" : "end") : isLeaf ? "end" : "start"
                   }
                   fontSize={10}
-                  fill={themeTokens.text}
+                  fill={themeTokens.foreground}
                 >
                   {nd.data.name}
                 </text>
@@ -2389,7 +2391,7 @@ export function RingGaugeChart<TDatum = Record<string, unknown>>(
                   cy={cy}
                   r={rad}
                   fill="none"
-                  stroke={themeTokens.grid}
+                  stroke={themeTokens.gridColor}
                   strokeWidth={strokeW}
                 />
                 <circle
@@ -2506,7 +2508,7 @@ export function PictorialBarChart<TDatum = Record<string, unknown>>(
     >
       {(ctx) => (
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
-          <line x1={0} y1={ph} x2={pw} y2={ph} stroke={themeTokens.border} />
+          <line x1={0} y1={ph} x2={pw} y2={ph} stroke={themeTokens.axisColor} />
           {rows.map((r, idx) => {
             const val = Math.max(0, numAt(r, valField, 0));
             const label = String(r[catField] ?? `Item ${idx + 1}`);
@@ -2579,7 +2581,7 @@ export function PictorialBarChart<TDatum = Record<string, unknown>>(
                 <text x={cx} y={peakY - 6} textAnchor="middle" fontSize={10.5} fontWeight={700} fill={color}>
                   {formatValue(val, "compact")}
                 </text>
-                <text x={cx} y={ph + 20} textAnchor="middle" fontSize={11} fill={themeTokens.mutedText}>
+                <text x={cx} y={ph + 20} textAnchor="middle" fontSize={11} fill={themeTokens.mutedForeground}>
                   {label}
                 </text>
               </g>
@@ -2713,8 +2715,8 @@ export function ThemeRiverChart<TDatum = Record<string, unknown>>(
             if (i % step !== 0 && i !== wideRows.length - 1) return null;
             return (
               <g key={`tr-x-${i}`}>
-                <line x1={xAt(i)} y1={0} x2={xAt(i)} y2={ph} stroke={themeTokens.grid} strokeDasharray="2 3" />
-                <text x={xAt(i)} y={ph + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedText}>
+                <line x1={xAt(i)} y1={0} x2={xAt(i)} y2={ph} stroke={themeTokens.gridColor} strokeDasharray="2 3" />
+                <text x={xAt(i)} y={ph + 20} textAnchor="middle" fontSize={10.5} fill={themeTokens.mutedForeground}>
                   {String(r[xField] ?? i + 1)}
                 </text>
               </g>
@@ -2868,7 +2870,7 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
   const cellH = viewport.plotBox.height / Math.max(1, rowCats.length);
   const posColor = themeTokens.palette[0] ?? "#2563eb";
   const negColor = themeTokens.palette[2] ?? "#ef4444";
-  const neutralColor = themeTokens.surface;
+  const neutralColor = themeTokens.background;
 
   return (
     <ChartRoot
@@ -2897,7 +2899,7 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
               textAnchor="middle"
               fontSize={11}
               fontWeight={600}
-              fill={themeTokens.text}
+              fill={themeTokens.foreground}
             >
               {cLbl}
             </text>
@@ -2911,7 +2913,7 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
               textAnchor="end"
               fontSize={11}
               fontWeight={600}
-              fill={themeTokens.text}
+              fill={themeTokens.foreground}
             >
               {rLbl}
             </text>
@@ -2925,7 +2927,7 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
             const v = numAt(r, valField, 0);
             const norm = minV < 0 ? Math.abs(v) / maxAbs : maxV === minV ? 0.5 : (v - minV) / (maxV - minV);
             const tone = v < 0 ? negColor : posColor;
-            const fill = interpolateOklch(neutralColor, tone, Math.max(0.12, Math.min(1, norm)));
+            const fill = interpolateOklch(neutralColor, tone)(Math.max(0.12, Math.min(1, norm)));
             const x0 = cIdx * cellW;
             const y0 = rIdx * cellH;
             const cx = x0 + cellW / 2;
@@ -2961,8 +2963,8 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
                   y={y0}
                   width={cellW}
                   height={cellH}
-                  fill={cellMark === "heatmap" ? fill : themeTokens.surface}
-                  stroke={themeTokens.border}
+                  fill={cellMark === "heatmap" ? fill : themeTokens.background}
+                  stroke={themeTokens.axisColor}
                 />
                 {cellMark === "bubble" && (
                   <circle cx={cx} cy={cy} r={Math.max(3, Math.sqrt(norm) * maxR)} fill={fill} />
@@ -2996,7 +2998,7 @@ export function MatrixChart<TDatum = Record<string, unknown>>(
                     textAnchor="middle"
                     fontSize={10.5}
                     fontWeight={600}
-                    fill={cellMark === "heatmap" ? accessibleForeground(fill) : themeTokens.text}
+                    fill={cellMark === "heatmap" ? accessibleForeground(fill) : themeTokens.foreground}
                   >
                     {Math.abs(v) <= 1 ? v.toFixed(2) : formatValue(v, "compact")}
                   </text>
@@ -3088,8 +3090,8 @@ export function CyclePlotChart<TDatum = Record<string, unknown>>(
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
           {yScale.ticks(5).map((t) => (
             <g key={`cpy-${t}`}>
-              <line x1={0} y1={yScale(t)} x2={pw} y2={yScale(t)} stroke={themeTokens.grid} strokeDasharray="3 3" />
-              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedText}>
+              <line x1={0} y1={yScale(t)} x2={pw} y2={yScale(t)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+              <text x={-8} y={yScale(t) + 4} textAnchor="end" fontSize={10.5} fill={themeTokens.mutedForeground}>
                 {formatValue(t, "compact")}
               </text>
             </g>
@@ -3116,7 +3118,7 @@ export function CyclePlotChart<TDatum = Record<string, unknown>>(
             return (
               <g key={`cyc-${cyc}`}>
                 {cIdx > 0 && (
-                  <line x1={x0} y1={0} x2={x0} y2={ph} stroke={themeTokens.border} strokeOpacity={0.6} />
+                  <line x1={x0} y1={0} x2={x0} y2={ph} stroke={themeTokens.axisColor} strokeOpacity={0.6} />
                 )}
                 {/* Cycle mean reference bar */}
                 <line
@@ -3164,7 +3166,7 @@ export function CyclePlotChart<TDatum = Record<string, unknown>>(
                     }
                   />
                 ))}
-                <text x={x0 + laneW / 2} y={ph + 20} textAnchor="middle" fontSize={11} fill={themeTokens.mutedText}>
+                <text x={x0 + laneW / 2} y={ph + 20} textAnchor="middle" fontSize={11} fill={themeTokens.mutedForeground}>
                   {cyc}
                 </text>
               </g>

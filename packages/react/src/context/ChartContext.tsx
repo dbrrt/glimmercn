@@ -51,6 +51,8 @@ export interface InteractionState {
   readonly items: readonly TooltipPayloadItem[];
 }
 
+export type ChartThemeProp = "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+
 export interface ChartThemeTokens {
   readonly background: string;
   readonly foreground: string;
@@ -64,7 +66,7 @@ export interface ChartThemeTokens {
 }
 
 export function resolveThemeTokens(
-  theme: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe" = "auto"
+  theme: ChartThemeProp = "auto"
 ): ChartThemeTokens {
   if (theme === "dark") {
     return {

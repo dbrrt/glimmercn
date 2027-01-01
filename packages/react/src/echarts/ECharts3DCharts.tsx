@@ -556,9 +556,9 @@ export function Scatter3DChart<TDatum = Record<string, unknown>>(
           <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
           <Box3DBackFrame
             projector={projector}
-            gridColor={themeTokens.grid}
-            borderColor={themeTokens.border}
-            mutedText={themeTokens.mutedText}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
             xLabel={humanizeKey(xField)}
             yLabel={humanizeKey(yField)}
             zLabel={humanizeKey(zField)}
@@ -616,7 +616,7 @@ export function Scatter3DChart<TDatum = Record<string, unknown>>(
                   cy={pt.sy}
                   r={pt.rad}
                   fill={pt.color}
-                  stroke={themeTokens.surface}
+                  stroke={themeTokens.background}
                   strokeWidth={1.1}
                 />
                 <circle
@@ -630,7 +630,7 @@ export function Scatter3DChart<TDatum = Record<string, unknown>>(
               </g>
             </g>
           ))}
-          <Box3DFrontFrame projector={projector} borderColor={themeTokens.border} />
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
         </g>
       )}
     </ChartRoot>
@@ -834,9 +834,9 @@ export function Line3DChart<TDatum = Record<string, unknown>>(
           <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
           <Box3DBackFrame
             projector={projector}
-            gridColor={themeTokens.grid}
-            borderColor={themeTokens.border}
-            mutedText={themeTokens.mutedText}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
             xLabel={humanizeKey(xField)}
             yLabel={humanizeKey(yField)}
             zLabel={humanizeKey(zField)}
@@ -848,7 +848,7 @@ export function Line3DChart<TDatum = Record<string, unknown>>(
             <path
               d={shadowPath}
               fill="none"
-              stroke={themeTokens.mutedText}
+              stroke={themeTokens.mutedForeground}
               strokeOpacity={0.28}
               strokeWidth={1.6}
               strokeDasharray="3 3"
@@ -876,7 +876,7 @@ export function Line3DChart<TDatum = Record<string, unknown>>(
                 cy={nd.sy}
                 r={nd.idx === 0 || nd.idx === nodes.length - 1 ? 4.5 : 3}
                 fill={nd.color}
-                stroke={themeTokens.surface}
+                stroke={themeTokens.background}
                 strokeWidth={1}
                 onPointerMove={() =>
                   ctx.setInteraction({
@@ -899,7 +899,7 @@ export function Line3DChart<TDatum = Record<string, unknown>>(
                 }
               />
             ))}
-          <Box3DFrontFrame projector={projector} borderColor={themeTokens.border} />
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
         </g>
       )}
     </ChartRoot>
@@ -1170,9 +1170,9 @@ export function Surface3DChart<TDatum = Record<string, unknown>>(
           <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
           <Box3DBackFrame
             projector={projector}
-            gridColor={themeTokens.grid}
-            borderColor={themeTokens.border}
-            mutedText={themeTokens.mutedText}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
             xLabel={humanizeKey(xField)}
             yLabel={humanizeKey(yField)}
             zLabel={humanizeKey(zField)}
@@ -1187,7 +1187,7 @@ export function Surface3DChart<TDatum = Record<string, unknown>>(
               points={q.pointsAttr}
               fill={q.fill}
               fillOpacity={0.94}
-              stroke={props.wireframe === false ? q.fill : themeTokens.surface}
+              stroke={props.wireframe === false ? q.fill : themeTokens.background}
               strokeOpacity={props.wireframe === false ? 1 : 0.35}
               strokeWidth={0.7}
               onPointerMove={() =>
@@ -1211,7 +1211,7 @@ export function Surface3DChart<TDatum = Record<string, unknown>>(
               }
             />
           ))}
-          <Box3DFrontFrame projector={projector} borderColor={themeTokens.border} />
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
         </g>
       )}
     </ChartRoot>
@@ -1412,9 +1412,9 @@ export function Bar3DGridChart<TDatum = Record<string, unknown>>(
           <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
           <Box3DBackFrame
             projector={projector}
-            gridColor={themeTokens.grid}
-            borderColor={themeTokens.border}
-            mutedText={themeTokens.mutedText}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
             xLabel={humanizeKey(xField)}
             yLabel={humanizeKey(yField)}
             zLabel={humanizeKey(zField)}
@@ -1455,14 +1455,14 @@ export function Bar3DGridChart<TDatum = Record<string, unknown>>(
                   key={`b3d-f-${col.idx}-${fIdx}`}
                   points={f.pointsAttr}
                   fill={f.fill}
-                  stroke={themeTokens.surface}
+                  stroke={themeTokens.background}
                   strokeOpacity={0.28}
                   strokeWidth={0.6}
                 />
               ))}
             </g>
           ))}
-          <Box3DFrontFrame projector={projector} borderColor={themeTokens.border} />
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
         </g>
       )}
     </ChartRoot>
@@ -1795,7 +1795,7 @@ export function Globe3DChart<TDatum = Record<string, unknown>>(
             cy={cy}
             r={radius}
             fill={`url(#globe-ocean-${uid})`}
-            stroke={themeTokens.border}
+            stroke={themeTokens.axisColor}
             strokeWidth={1.2}
           />
 
@@ -1906,7 +1906,7 @@ export function Globe3DChart<TDatum = Record<string, unknown>>(
                   y={sp.tip.sy + 3}
                   fontSize={10}
                   fontWeight={600}
-                  fill={themeTokens.text}
+                  fill={themeTokens.foreground}
                 >
                   {sp.label}
                 </text>
@@ -2102,8 +2102,8 @@ export function FlowFieldChart<TDatum = Record<string, unknown>>(
             width={pw}
             height={ph}
             rx={6}
-            fill={themeTokens.surface}
-            stroke={themeTokens.border}
+            fill={themeTokens.background}
+            stroke={themeTokens.axisColor}
             strokeWidth={1}
           />
           {/* Subtle fluid reference grid */}
@@ -2114,7 +2114,7 @@ export function FlowFieldChart<TDatum = Record<string, unknown>>(
                 y1={0}
                 x2={pw * t}
                 y2={ph}
-                stroke={themeTokens.grid}
+                stroke={themeTokens.gridColor}
                 strokeOpacity={0.5}
                 strokeDasharray="2 4"
               />
@@ -2123,7 +2123,7 @@ export function FlowFieldChart<TDatum = Record<string, unknown>>(
                 y1={ph * t}
                 x2={pw}
                 y2={ph * t}
-                stroke={themeTokens.grid}
+                stroke={themeTokens.gridColor}
                 strokeOpacity={0.5}
                 strokeDasharray="2 4"
               />
