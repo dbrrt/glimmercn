@@ -563,6 +563,92 @@ describe("@glimmercn/react", () => {
     expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
   });
 
+  it("changes period via presets, grouping, and navigator drag without x-axis/sub-pane overlap", () => {
+    const longOhlc = Array.from({ length: 420 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 1, 5 - (419 - i))).toISOString().slice(0, 10),
+      open: 100 + i * 0.1,
+      high: 103 + i * 0.1,
+      low: 98 + i * 0.1,
+      close: 101 + i * 0.1,
+      volume: 10_000 + i * 100
+    }));
+
+    const view = render(
+      <StockChart
+        title="Period Test"
+        data={longOhlc}
+        width={780}
+        height={440}
+        indicators={["rsi"]}
+      />
+    );
+
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(420);
+
+    // X-axis tick text should sit above the RSI sub-pane box
+    const xAxisTexts = view.container.querySelectorAll("[data-glimmer-role='x-axis'] text");
+    const rsiRect = view.container.querySelector("[data-glimmer-indicator='rsi'] rect")!;
+    const xTickY = Number(xAxisTexts[0]!.getAttribute("y"));
+    const rsiTopY = Number(rsiRect.getAttribute("y"));
+    expect(rsiTopY).toBeGreaterThan(xTickY);
+
+    // Period presets slice to distinct bar counts
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='1Y']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(366);
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='6M']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(181);
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='3M']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(91);
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='YTD']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(36);
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='1M']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(31);
+
+    // Preserves active period when switching grouping
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-grouping='week']")!);
+    const weekly1MCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    expect(weekly1MCount).toBeLessThan(10);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='All']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(50);
+
+    // Switch back to Raw & test navigator dragging
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-grouping='none']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(420);
+
+    const firePointer = (
+      target: Element | Window,
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientX: number
+    ) => {
+      fireEvent(target, new MouseEvent(type, { bubbles: true, clientX }));
+    };
+
+    const leftHandle = view.container.querySelector("[data-glimmer-stock-nav='left']")!;
+    firePointer(leftHandle, "pointerdown", 0);
+    firePointer(window, "pointermove", 350);
+    firePointer(window, "pointerup", 350);
+    const narrowedCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    expect(narrowedCount).toBeLessThan(420);
+    expect(narrowedCount).toBeGreaterThan(10);
+
+    // Drag right handle inward and selection window
+    const rightHandle = view.container.querySelector("[data-glimmer-stock-nav='right']")!;
+    firePointer(rightHandle, "pointerdown", 700);
+    firePointer(window, "pointermove", 560);
+    firePointer(window, "pointerup", 560);
+    const bothTrimmedCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    expect(bothTrimmedCount).toBeLessThan(narrowedCount);
+
+    // Double-click navigator resets to All
+    const navGroup = view.container.querySelector("[data-glimmer-role='stock-navigator']")!;
+    fireEvent.doubleClick(navGroup);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(420);
+  });
+
   it("renders MapChart (choropleth, mappoint, flowmap) and handles zoom controls", () => {
     const view = render(
       <MapChart

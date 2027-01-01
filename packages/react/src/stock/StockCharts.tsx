@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   areaPath,
   computeAccelerationBands,
@@ -40,6 +40,7 @@ import {
 } from "@glimmercn/digest";
 import {
   ChartRoot,
+  IDLE_INTERACTION,
   resolveThemeTokens,
   solveAutoMargins
 } from "../context/ChartContext.js";
@@ -188,6 +189,13 @@ export function StockChart<TDatum = Record<string, unknown>>(
   const effectiveRangeSyncId = props.rangeSyncId ?? props._specOverride?.rangeSyncId;
   const [activePreset, setActivePreset] = useState<StockRangePreset>("All");
   const [localRangeIndices, setLocalRangeIndices] = useState<readonly [number, number] | null>(null);
+  const [navDrag, setNavDrag] = useState<{
+    readonly mode: "window" | "left" | "right";
+    readonly originX: number;
+    readonly origStart: number;
+    readonly origEnd: number;
+    readonly plotW: number;
+  } | null>(null);
   const [grouping, setGrouping] = useState<StockDataGrouping>(
     props.dataGrouping ?? props._specOverride?.dataGrouping ?? "none"
   );
@@ -255,6 +263,42 @@ export function StockChart<TDatum = Record<string, unknown>>(
     }
     setLocalRangeIndices(next);
   };
+
+  useEffect(() => {
+    if (!navDrag || typeof window === "undefined") return;
+    const onMove = (e: PointerEvent) => {
+      if (totalCount <= 2) return;
+      const clientX = Number.isFinite(e.clientX) ? e.clientX : navDrag.originX;
+      const dx = clientX - navDrag.originX;
+      const deltaBars = Math.round((dx / Math.max(1, navDrag.plotW)) * Math.max(1, totalCount - 1));
+      let nextStart = navDrag.origStart;
+      let nextEnd = navDrag.origEnd;
+      if (navDrag.mode === "window") {
+        const span = navDrag.origEnd - navDrag.origStart;
+        nextStart = Math.max(0, Math.min(totalCount - 1 - span, navDrag.origStart + deltaBars));
+        nextEnd = nextStart + span;
+      } else if (navDrag.mode === "left") {
+        nextStart = Math.max(0, Math.min(navDrag.origEnd - 1, navDrag.origStart + deltaBars));
+      } else {
+        nextEnd = Math.min(totalCount - 1, Math.max(navDrag.origStart + 1, navDrag.origEnd + deltaBars));
+      }
+      setActivePreset("All");
+      if (nextStart === 0 && nextEnd === totalCount - 1) {
+        setRangeIndices(null);
+      } else {
+        setRangeIndices([nextStart, nextEnd]);
+      }
+    };
+    const onUp = () => setNavDrag(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [navDrag, totalCount, effectiveRangeSyncId, dashboard]);
 
   const startIdx = Math.max(0, Math.min(totalCount - 1, rangeIndices?.[0] ?? 0));
   const endIdx = Math.max(startIdx, Math.min(totalCount - 1, rangeIndices?.[1] ?? Math.max(0, totalCount - 1)));
@@ -505,15 +549,17 @@ export function StockChart<TDatum = Record<string, unknown>>(
     [hasCumSum, closes]
   );
 
+  const firstSubGap = subPaneCount > 0 ? 24 : 0;
   const subPaneGap = 10;
+  const subGapTotal = subPaneCount > 0 ? firstSubGap + (subPaneCount - 1) * subPaneGap : 0;
   const maxSubTotalH = Math.max(60, viewport.plotBox.height * 0.52);
   const subPaneH =
     subPaneCount > 0
-      ? Math.max(26, Math.min(68, (maxSubTotalH - subPaneCount * subPaneGap) / subPaneCount))
+      ? Math.max(26, Math.min(68, (maxSubTotalH - subGapTotal) / subPaneCount))
       : 0;
   const mainPlotH = Math.max(
     80,
-    viewport.plotBox.height - subPaneCount * (subPaneH + subPaneGap)
+    viewport.plotBox.height - (subPaneCount > 0 ? subPaneCount * subPaneH + subGapTotal : 0)
   );
   const plotW = Math.max(1, viewport.plotBox.width);
 
@@ -607,7 +653,8 @@ export function StockChart<TDatum = Record<string, unknown>>(
   const downColor = "#ef4444";
   const lineColor = themeTokens.palette[0] ?? "#2563eb";
   const slotW = plotW / Math.max(1, visibleRows.length);
-  const candleW = Math.max(3, Math.min(18, slotW * 0.62));
+  const candleW =
+    slotW < 4 ? Math.max(1.2, slotW * 0.72) : Math.max(3, Math.min(18, slotW * 0.62));
   const yTicks = niceTicks(yScale.domain()[0], yScale.domain()[1], 5);
 
   const kagiPts = useMemo(
@@ -654,16 +701,34 @@ export function StockChart<TDatum = Record<string, unknown>>(
 
   const handleGrouping = (next: StockDataGrouping): void => {
     setGrouping(next);
-    setRangeIndices(null);
-    setActivePreset("All");
-  };
-
-  const handleNavigatorShift = (deltaStart: number, deltaEnd: number): void => {
-    if (totalCount <= 2) return;
-    const nextStart = Math.max(0, Math.min(totalCount - 2, startIdx + deltaStart));
-    const nextEnd = Math.max(nextStart + 1, Math.min(totalCount - 1, endIdx + deltaEnd));
-    setRangeIndices([nextStart, nextEnd]);
-    setActivePreset("All");
+    if (activePreset === "All") {
+      setRangeIndices(null);
+      return;
+    }
+    const nextRows =
+      next === "none"
+        ? specData
+        : groupOhlcBars(specData, {
+            xField,
+            openField,
+            highField,
+            lowField,
+            closeField,
+            volumeField,
+            unit: next
+          });
+    if (nextRows.length <= 2) {
+      setRangeIndices(null);
+      setActivePreset("All");
+      return;
+    }
+    const nextSlice = computeSliceForPreset(nextRows, xField, activePreset);
+    if (effectiveRangeSyncId && dashboard) {
+      const denom = Math.max(1, nextRows.length - 1);
+      dashboard.setRange(effectiveRangeSyncId, [nextSlice[0] / denom, nextSlice[1] / denom]);
+    } else {
+      setLocalRangeIndices(nextSlice);
+    }
   };
 
   const presets: readonly StockRangePreset[] = ["1M", "3M", "6M", "YTD", "1Y", "All"];
@@ -684,8 +749,6 @@ export function StockChart<TDatum = Record<string, unknown>>(
     { id: "renko", label: "Renko" },
     { id: "pointAndFigure", label: "P&F" }
   ];
-
-  const stepSize = Math.max(1, Math.round(totalCount * 0.1));
 
   return (
     <ChartRoot
@@ -875,12 +938,13 @@ export function StockChart<TDatum = Record<string, unknown>>(
           });
         };
 
-        let nextSubTop = mainPlotH + subPaneGap;
+        let nextSubTop = mainPlotH + firstSubGap;
 
         return (
           <g
             data-glimmer-role="plot-area"
             transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
           >
             {/* Grid & Y Axis */}
             <g data-glimmer-role="grid">
@@ -1770,8 +1834,38 @@ export function StockChart<TDatum = Record<string, unknown>>(
               const navInnerH = navigatorH - 8;
               const selX0 = navX(startIdx);
               const selX1 = Math.max(selX0 + 6, navX(endIdx));
+              const startDrag = (mode: "window" | "left" | "right", e: React.PointerEvent) => {
+                e.stopPropagation();
+                e.preventDefault();
+                ctx.setInteraction(IDLE_INTERACTION);
+                setNavDrag({
+                  mode,
+                  originX: Number.isFinite(e.clientX) ? e.clientX : 0,
+                  origStart: startIdx,
+                  origEnd: endIdx,
+                  plotW
+                });
+              };
+              const handleTrackClick = (e: React.MouseEvent<SVGRectElement>) => {
+                const span = endIdx - startIdx;
+                if (totalCount <= 2 || span >= totalCount - 1) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const localX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * plotW : 0;
+                const centerIdx = Math.round((localX / Math.max(1, plotW)) * Math.max(1, totalCount - 1));
+                const nextStart = Math.max(0, Math.min(totalCount - 1 - span, centerIdx - Math.floor(span / 2)));
+                const nextEnd = nextStart + span;
+                setActivePreset("All");
+                setRangeIndices(nextStart === 0 && nextEnd === totalCount - 1 ? null : [nextStart, nextEnd]);
+              };
               return (
-                <g data-glimmer-role="stock-navigator" transform={`translate(0,${navTop})`}>
+                <g
+                  data-glimmer-role="stock-navigator"
+                  transform={`translate(0,${navTop})`}
+                  onDoubleClick={() => {
+                    setRangeIndices(null);
+                    setActivePreset("All");
+                  }}
+                >
                   <rect
                     x={0}
                     y={0}
@@ -1781,11 +1875,20 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     fill={themeTokens.gridColor}
                     fillOpacity={0.35}
                     stroke={themeTokens.gridColor}
+                    style={{ cursor: "pointer" }}
+                    onClick={handleTrackClick}
                   />
                   {navPath ? (
-                    <path d={navPath} fill="none" stroke={themeTokens.mutedForeground} strokeWidth={1.2} />
+                    <path
+                      d={navPath}
+                      fill="none"
+                      stroke={themeTokens.mutedForeground}
+                      strokeWidth={1.2}
+                      style={{ pointerEvents: "none" }}
+                    />
                   ) : null}
                   <rect
+                    data-glimmer-stock-nav="window"
                     x={selX0}
                     y={0}
                     width={selX1 - selX0}
@@ -1794,8 +1897,11 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     fillOpacity={0.16}
                     stroke={lineColor}
                     strokeWidth={1.2}
+                    style={{ cursor: navDrag?.mode === "window" ? "grabbing" : "grab" }}
+                    onPointerDown={(e) => startDrag("window", e)}
                   />
                   <rect
+                    data-glimmer-stock-nav="left"
                     x={Math.max(0, selX0 - 4)}
                     y={4}
                     width={8}
@@ -1803,9 +1909,10 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     rx={2}
                     fill={lineColor}
                     style={{ cursor: "ew-resize" }}
-                    onClick={() => handleNavigatorShift(stepSize, 0)}
+                    onPointerDown={(e) => startDrag("left", e)}
                   />
                   <rect
+                    data-glimmer-stock-nav="right"
                     x={Math.min(plotW - 8, selX1 - 4)}
                     y={4}
                     width={8}
@@ -1813,7 +1920,7 @@ export function StockChart<TDatum = Record<string, unknown>>(
                     rx={2}
                     fill={lineColor}
                     style={{ cursor: "ew-resize" }}
-                    onClick={() => handleNavigatorShift(0, -stepSize)}
+                    onPointerDown={(e) => startDrag("right", e)}
                   />
                 </g>
               );

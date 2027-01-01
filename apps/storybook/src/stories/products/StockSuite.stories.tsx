@@ -8,22 +8,22 @@ import {
   StockChart
 } from "@glimmercn/react";
 
-const STOCK_DATA = Array.from({ length: 36 }, (_, i) => {
-  const base = 142 + Math.sin(i / 4) * 9 + i * 0.65;
+const STOCK_DATA = Array.from({ length: 420 }, (_, i) => {
+  const base = 118 + Math.sin(i / 16) * 12 + Math.cos(i / 6) * 4.5 + i * 0.11;
   const open = Number((base - 1.4).toFixed(2));
   const close = Number((base + Math.cos(i / 3) * 2.1).toFixed(2));
   const high = Number((Math.max(open, close) + 2.4).toFixed(2));
   const low = Number((Math.min(open, close) - 2.1).toFixed(2));
-  const d = new Date(Date.UTC(2026, 0, 1 + i));
+  const d = new Date(Date.UTC(2026, 1, 5 - (419 - i)));
   return {
     date: d.toISOString().slice(0, 10),
     open,
     high,
     low,
     close,
-    ndx: Number((base * 1.04 + Math.cos(i / 5) * 6).toFixed(2)),
-    spx: Number((base * 0.96 + i * 0.35).toFixed(2)),
-    volume: 120_000 + i * 4_500 + (i % 3) * 18_000
+    ndx: Number((base * 1.04 + Math.cos(i / 9) * 6).toFixed(2)),
+    spx: Number((base * 0.96 + i * 0.08).toFixed(2)),
+    volume: 120_000 + (i % 45) * 4_500 + (i % 3) * 18_000
   };
 });
 

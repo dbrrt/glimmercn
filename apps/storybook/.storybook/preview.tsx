@@ -17,23 +17,39 @@ function DigestTelemetryWrapper(props: {
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const lastDigestKeyRef = useRef<string>("");
   const [digests, setDigests] = useState<readonly ChartDigest[]>([]);
   const surface = SURFACE_BY_THEME[props.theme] ?? SURFACE_BY_THEME.light;
 
   useEffect(() => {
+    if (!props.showTelemetry) {
+      if (lastDigestKeyRef.current !== "") {
+        lastDigestKeyRef.current = "";
+        setDigests([]);
+      }
+      return;
+    }
     const el = hostRef.current;
     if (!el) return;
     const scripts = el.querySelectorAll("script[data-glimmer-digest]");
+    const rawParts: string[] = [];
     const parsed: ChartDigest[] = [];
     scripts.forEach((node) => {
       try {
         const raw = node.textContent ?? "";
-        if (raw) parsed.push(JSON.parse(raw) as ChartDigest);
+        if (raw) {
+          rawParts.push(raw);
+          parsed.push(JSON.parse(raw) as ChartDigest);
+        }
       } catch {
         // ignore
       }
     });
-    setDigests(parsed);
+    const key = rawParts.join("\n");
+    if (key !== lastDigestKeyRef.current) {
+      lastDigestKeyRef.current = key;
+      setDigests(parsed);
+    }
   });
 
   const primary = digests[0];
