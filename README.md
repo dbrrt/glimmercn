@@ -1,5 +1,10 @@
 # glimmercn
 
+[![@glimmercn/react on npm](https://img.shields.io/npm/v/%40glimmercn%2Freact?label=%40glimmercn%2Freact)](https://www.npmjs.com/package/@glimmercn/react)
+[![@glimmercn/primitives on npm](https://img.shields.io/npm/v/%40glimmercn%2Fprimitives?label=%40glimmercn%2Fprimitives)](https://www.npmjs.com/package/@glimmercn/primitives)
+[![@glimmercn/digest on npm](https://img.shields.io/npm/v/%40glimmercn%2Fdigest?label=%40glimmercn%2Fdigest)](https://www.npmjs.com/package/@glimmercn/digest)
+[![@glimmercn/cli on npm](https://img.shields.io/npm/v/%40glimmercn%2Fcli?label=%40glimmercn%2Fcli)](https://www.npmjs.com/package/@glimmercn/cli)
+
 **Zero-bloat, strict-TypeScript TSX replacement for D3.js and Recharts, engineered for humans and AI agents.**
 
 Compose charts in React, or describe them as JSON. Either way, each chart can embed a compact, machine-readable digest of what it shows.
@@ -128,7 +133,13 @@ Fifteen of the more complex components. Select one to open its live story.
 
 ## Quick start
 
-The packages are not published to npm yet. To try them, run the repository:
+Install `@glimmercn/react` (requires React 18 or 19):
+
+```bash
+npm install @glimmercn/react
+```
+
+Or clone the repository to run Storybook locally:
 
 ```bash
 git clone https://github.com/dbrrt/glimmercn.git
@@ -137,7 +148,7 @@ npm install
 npm run storybook
 ```
 
-Storybook opens at <http://localhost:6006>. `@glimmercn/react` supports React 18 and 19.
+Storybook opens at <http://localhost:6006>.
 
 ## Components
 
@@ -145,9 +156,11 @@ Storybook opens at <http://localhost:6006>. `@glimmercn/react` supports React 18
 | --- | --- |
 | Cartesian | `LineChart` `AreaChart` `BarChart` `ScatterChart` `BubbleChart` `LollipopChart` `DumbbellChart` `SlopeChart` `ComposedChart` |
 | Statistical and financial | `HistogramChart` `BoxPlotChart` `ViolinChart` `RidgelineChart` `BeeswarmChart` `RaincloudChart` `CalendarChart` `CandlestickChart` `WaterfallChart` `HeatmapChart` |
+| Stock suite | `StockChart` `OhlcChart` `HeikinAshiChart` `KagiChart` `RenkoChart` |
 | Radial and proportional | `PieChart` `DonutChart` `PolarAreaChart` `WaffleChart` `UnitChart` `GaugeChart` `RadarChart` `RadialBarChart` `FunnelChart` |
 | Hierarchy and flow | `TreemapChart` `SunburstChart` `IcicleChart` `FlameChart` `CirclePackingChart` `TreeChart` `SankeyChart` `ChordChart` |
-| Micro and multi-chart | `Sparkline` `BulletChart` `FacetGrid` `DashboardGrid` |
+| Maps and scheduling | `MapChart` `GeoChart` `GanttChart` |
+| Micro, multi-chart, and dashboard | `Sparkline` `BulletChart` `FacetGrid` `DashboardGrid` `ChartDashboardProvider` `KpiCard` `DataGrid` `ChartExportToolbar` |
 | Spec-driven | `Chart` `StreamingChart` |
 
 **Themes:** `light`, `dark`, `high-contrast`, and `cvd-safe`, set with the `theme` prop.
@@ -218,12 +231,12 @@ npm run glimmer -- validate spec.json
 
 ## Packages
 
-| Package | Role |
-| --- | --- |
-| [`@glimmercn/primitives`](packages/primitives) | Math and geometry: 13 scales, 9 curve types, Gaussian KDE, OKLCH and CVD-safe color, ticks, LTTB, spatial index, and hierarchy, Sankey, and chord layouts |
-| [`@glimmercn/react`](packages/react) | Composable chart components and `<Chart spec>` |
-| [`@glimmercn/digest`](packages/digest) | `ChartSpec` schema, `ChartDigest`, diagnostics, `specToTsx()`, and `profileDataset()` |
-| [`@glimmercn/cli`](packages/cli) | Headless SVG and Braille previewer, and MCP server |
+| Package | npm | Role |
+| --- | --- | --- |
+| [`@glimmercn/primitives`](packages/primitives) | [![npm](https://img.shields.io/npm/v/%40glimmercn%2Fprimitives)](https://www.npmjs.com/package/@glimmercn/primitives) | Math and geometry: 13 scales, 9 curve types, Gaussian KDE, OKLCH and CVD-safe color, ticks, LTTB, spatial index, and hierarchy, Sankey, and chord layouts |
+| [`@glimmercn/react`](packages/react) | [![npm](https://img.shields.io/npm/v/%40glimmercn%2Freact)](https://www.npmjs.com/package/@glimmercn/react) | Composable chart components and `<Chart spec>` |
+| [`@glimmercn/digest`](packages/digest) | [![npm](https://img.shields.io/npm/v/%40glimmercn%2Fdigest)](https://www.npmjs.com/package/@glimmercn/digest) | `ChartSpec` schema, `ChartDigest`, diagnostics, `specToTsx()`, and `profileDataset()` |
+| [`@glimmercn/cli`](packages/cli) | [![npm](https://img.shields.io/npm/v/%40glimmercn%2Fcli)](https://www.npmjs.com/package/@glimmercn/cli) | Headless SVG and Braille previewer, and MCP server |
 
 ## Development
 
