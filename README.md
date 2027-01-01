@@ -1,13 +1,10 @@
-```text
-                      _   _
-|        *           | | (_)
-|   /\  /      __ _  | |  _   _ __ ___    _ __ ___     ___   _ __   ___   _ __
-|  /  \/      / _` | | | | | | '_ ` _ \  | '_ ` _ \   / _ \ | '__| / __| | '_ \
-| /          | (_| | | | | | | | | | | | | | | | | | |  __/ | |   | (__  | | | |
-+---------    \__, | |_| |_| |_| |_| |_| |_| |_| |_|  \___| |_|    \___| |_| |_|
-               __/ |
-              |___/
-```
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo.svg" />
+    <img src="docs/logo.svg" height="40" alt="glimmercn" />
+  </picture>
+</p>
 
 [![@glimmercn/react on npm](https://img.shields.io/npm/v/%40glimmercn%2Freact?label=%40glimmercn%2Freact)](https://www.npmjs.com/package/@glimmercn/react)
 [![@glimmercn/primitives on npm](https://img.shields.io/npm/v/%40glimmercn%2Fprimitives?label=%40glimmercn%2Fprimitives)](https://www.npmjs.com/package/@glimmercn/primitives)
