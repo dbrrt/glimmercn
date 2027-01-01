@@ -29,6 +29,7 @@ import {
   solveAutoMargins
 } from "../context/ChartContext.js";
 import { RenderTooltipOverlay } from "../interaction/Overlays.js";
+import { dashboardValuesMatch, useChartDashboard } from "../dashboard/DashboardProvider.js";
 
 export type MapSeriesMode =
   | "choropleth"
@@ -56,6 +57,9 @@ export interface MapChartProps<TDatum = Record<string, unknown>> {
   readonly colorAxisScale?: GeoColorAxisScale;
   readonly colorAxisSteps?: number;
   readonly showControls?: boolean;
+  readonly linkField?: string;
+  readonly selectedRegion?: string | null;
+  readonly onRegionClick?: (regionKey: string, row: Record<string, unknown> | undefined) => void;
   readonly width?: number;
   readonly height?: number;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
@@ -102,6 +106,8 @@ export function MapChart<TDatum = Record<string, unknown>>(
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
 
+  const dashboard = useChartDashboard();
+  const effectiveLinkField = props.linkField ?? props._specOverride?.linkField;
   const rows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
   const features =
     props.features ?? props._specOverride?.geoFeatures ?? WORLD_REGIONS_GEOJSON.features;
@@ -521,6 +527,23 @@ export function MapChart<TDatum = Record<string, unknown>>(
             const regionName = String(
               f.properties?.name ?? f.properties?.code ?? f.id ?? `Region ${fIdx + 1}`
             );
+            const regionKey = String(f.properties?.code ?? f.id ?? regionName);
+            const activeSelectionVal =
+              props.selectedRegion !== undefined
+                ? props.selectedRegion
+                : effectiveLinkField &&
+                    dashboard?.selection &&
+                    dashboardValuesMatch(dashboard.selection.field, effectiveLinkField)
+                  ? dashboard.selection.value
+                  : null;
+            const isSelected =
+              activeSelectionVal !== null &&
+              (dashboardValuesMatch(activeSelectionVal, regionKey) ||
+                dashboardValuesMatch(activeSelectionVal, regionName) ||
+                (matched && effectiveLinkField && dashboardValuesMatch(activeSelectionVal, matched[effectiveLinkField])));
+            const baseOpacity = mode === "choropleth" ? 0.88 : isHeatmapMode ? 0.25 : 0.4;
+            const regionOpacity =
+              activeSelectionVal !== null && !isSelected ? baseOpacity * 0.38 : baseOpacity;
             const centroid = geoCentroid(f.geometry);
             const projCentroid = projection.project(centroid[0], centroid[1]);
 
@@ -528,12 +551,24 @@ export function MapChart<TDatum = Record<string, unknown>>(
               <path
                 key={`geo-${f.id ?? fIdx}`}
                 data-glimmer-role="datum"
-                data-glimmer-region={String(f.properties?.code ?? f.id ?? regionName)}
+                data-glimmer-region={regionKey}
+                data-glimmer-selected={isSelected ? "true" : undefined}
                 d={d}
                 fill={fill}
-                fillOpacity={mode === "choropleth" ? 0.88 : isHeatmapMode ? 0.25 : 0.4}
-                stroke={themeTokens.background}
-                strokeWidth={1}
+                fillOpacity={regionOpacity}
+                stroke={isSelected ? themeTokens.foreground : themeTokens.background}
+                strokeWidth={isSelected ? 2.4 : 1}
+                style={props.onRegionClick || effectiveLinkField ? { cursor: "pointer" } : undefined}
+                onClick={() => {
+                  const selVal =
+                    matched && effectiveLinkField && matched[effectiveLinkField] !== undefined
+                      ? String(matched[effectiveLinkField])
+                      : regionKey;
+                  props.onRegionClick?.(selVal, matched);
+                  if (effectiveLinkField && dashboard) {
+                    dashboard.toggleSelection(effectiveLinkField, selVal, ctx.chartId);
+                  }
+                }}
                 onPointerMove={() => {
                   if (val === null && !matched) return;
                   ctx.setInteraction({

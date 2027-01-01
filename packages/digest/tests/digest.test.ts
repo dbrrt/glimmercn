@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   PREVIEW_FIXTURES,
   computeChartDigest,
+  computeDashboardDigest,
   formatDigestMarkdown,
   getChartSpecJsonSchema,
   getPreviewFixture,
+  matchesFilterPredicate,
   parseStreamingChartSpec,
   profileDataset,
   specToTsx,
@@ -152,5 +154,39 @@ describe("@glimmercn/digest", () => {
     expect(validateChartSpec(ganttSpec).valid).toBe(true);
     expect(computeChartDigest(ganttSpec).kind).toBe("gantt");
     expect(specToTsx(ganttSpec)).toContain("<GanttChart");
+  });
+
+  it("evaluates eq, in, and between filter predicates inside computeDashboardDigest", () => {
+    const rows = [
+      { region: "NA", arr: 120 },
+      { region: "EU", arr: 220 },
+      { region: "AS", arr: 320 }
+    ];
+    expect(matchesFilterPredicate(rows[0]!, { field: "region", operator: "eq", value: "NA" })).toBe(true);
+    expect(matchesFilterPredicate(rows[1]!, { field: "region", operator: "in", value: ["EU", "AS"] })).toBe(true);
+    expect(matchesFilterPredicate(rows[2]!, { field: "arr", operator: "between", value: [200, 350] })).toBe(true);
+    expect(matchesFilterPredicate(rows[0]!, { field: "arr", operator: "between", value: [200, 350] })).toBe(false);
+
+    const dashDigest = computeDashboardDigest({
+      id: "exec-dash",
+      title: "Exec",
+      sharedFilters: [
+        { field: "region", operator: "in", value: ["EU", "AS"] },
+        { field: "arr", operator: "between", value: [200, 300] }
+      ],
+      panels: [
+        {
+          panelId: "p1",
+          chart: {
+            kind: "cartesian",
+            data: rows,
+            x: { field: "region" },
+            series: [{ id: "arr", mark: "bar", key: "arr" }]
+          }
+        }
+      ]
+    });
+    expect(dashDigest.panels[0]?.series[0]?.count).toBe(1);
+    expect(dashDigest.panels[0]?.series[0]?.max?.y).toBe(220);
   });
 });

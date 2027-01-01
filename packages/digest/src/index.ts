@@ -324,6 +324,9 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly grid?: boolean;
   readonly legend?: boolean;
   readonly tooltip?: boolean;
+  readonly brush?: boolean | { readonly syncId?: string; readonly defaultRange?: readonly [number, number] };
+  readonly linkField?: string;
+  readonly rangeSyncId?: string;
   readonly digest?: boolean | DigestOptions;
   readonly animate?: boolean;
 }
@@ -1922,27 +1925,32 @@ export function diffChartDigests(prev: ChartDigest, next: ChartDigest): Semantic
   };
 }
 
+export function matchesFilterPredicate(
+  row: Record<string, unknown>,
+  f: FilterPredicate
+): boolean {
+  const v = row[f.field];
+  if (f.operator === "eq") return v === f.value;
+  if (f.operator === "in" && Array.isArray(f.value)) return f.value.includes(v);
+  if (
+    f.operator === "between" &&
+    Array.isArray(f.value) &&
+    typeof v === "number" &&
+    typeof f.value[0] === "number" &&
+    typeof f.value[1] === "number"
+  ) {
+    return v >= f.value[0] && v <= f.value[1];
+  }
+  return true;
+}
+
 export function computeDashboardDigest(spec: DashboardSpec, opts?: DigestOptions): DashboardDigest {
   const filters = spec.sharedFilters ?? [];
   const panels = spec.panels.map((panel) => {
     let filteredData = panel.chart.data;
     if (filters.length > 0 && filteredData.length > 0) {
       filteredData = filteredData.filter((row) =>
-        filters.every((f) => {
-          const v = row[f.field];
-          if (f.operator === "eq") return v === f.value;
-          if (f.operator === "in" && Array.isArray(f.value)) return f.value.includes(v);
-          if (
-            f.operator === "between" &&
-            Array.isArray(f.value) &&
-            typeof v === "number" &&
-            typeof f.value[0] === "number" &&
-            typeof f.value[1] === "number"
-          ) {
-            return v >= f.value[0] && v <= f.value[1];
-          }
-          return true;
-        })
+        filters.every((f) => matchesFilterPredicate(row, f))
       );
     }
     return computeChartDigest(

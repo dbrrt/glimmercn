@@ -72,7 +72,16 @@ import {
   FlameChart,
   WaffleChart,
   UnitChart,
-  PolarAreaChart
+  PolarAreaChart,
+  BarChart,
+  BarSeries,
+  Brush,
+  ChartDashboardProvider,
+  ChartExportToolbar,
+  DashboardGrid,
+  exportChartCsv,
+  extractDigestFromElement,
+  serializeChartSvg
 } from "@glimmercn/react";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
@@ -1073,6 +1082,241 @@ describe("@glimmercn/react", () => {
     expect(fx).toBeDefined();
     const fxView = render(<Chart spec={fx.spec} width={720} height={480} />);
     expect(fxView.container.querySelector("[data-glimmer-role='stock-volume-pane']")).not.toBeNull();
+    cleanup();
+  });
+
+  it("cross-filters BarChart, MapChart, KpiCard, DataGrid, and DashboardGrid via ChartDashboardProvider", () => {
+    const regions = [
+      { region: "NA", value: 120 },
+      { region: "EU", value: 85 },
+      { region: "AS", value: 95 }
+    ];
+    const accounts = [
+      { account: "Acme", region: "NA", arr: 120 },
+      { account: "Nordic", region: "EU", arr: 85 },
+      { account: "Pacific", region: "AS", arr: 95 }
+    ];
+
+    const view = render(
+      <ChartDashboardProvider>
+        <KpiCard id="kpi-na" title="North America" value={120} linkField="region" linkValue="NA" />
+        <MapChart id="linked-map" data={regions} joinBy="region" valueField="value" linkField="region" width={400} height={240} />
+        <BarChart id="linked-bar" data={regions} linkField="region" width={400} height={240}>
+          <XAxis field="region" />
+          <YAxis />
+          <BarSeries field="value" label="Revenue" />
+        </BarChart>
+        <DataGrid
+          id="linked-grid"
+          data={accounts}
+          linkField="region"
+          filterByDashboard
+          columns={[
+            { key: "account", header: "Account" },
+            { key: "region", header: "Region" }
+          ]}
+        />
+      </ChartDashboardProvider>
+    );
+
+    // Initially all 3 accounts are shown in DataGrid
+    expect(view.container.querySelectorAll("tbody tr").length).toBe(3);
+
+    // Click NA bar in BarChart -> highlights NA bar, NA map region, NA KPI card, and filters DataGrid to Acme
+    const naBar = view.container.querySelector("[data-glimmer-chart='linked-bar'] [data-glimmer-x='NA']")!;
+    fireEvent.click(naBar);
+    expect(naBar.getAttribute("data-glimmer-selected")).toBe("true");
+    expect(view.container.querySelector("[data-glimmer-role='kpi-card']")?.getAttribute("data-glimmer-selected")).toBe("true");
+    expect(
+      view.container.querySelector("[data-glimmer-chart='linked-map'] [data-glimmer-region='NA']")?.getAttribute("data-glimmer-selected")
+    ).toBe("true");
+    expect(view.container.querySelectorAll("tbody tr").length).toBe(1);
+    expect(view.container.querySelector("tbody")?.textContent).toContain("Acme");
+
+    // Click NA KPI card again to toggle selection off -> restores all 3 accounts
+    fireEvent.click(view.container.querySelector("[data-glimmer-role='kpi-card']")!);
+    expect(view.container.querySelectorAll("tbody tr").length).toBe(3);
+
+    // Click EU map region -> filters DataGrid to Nordic
+    const euRegion = view.container.querySelector("[data-glimmer-chart='linked-map'] [data-glimmer-region='EU']")!;
+    fireEvent.click(euRegion);
+    expect(view.container.querySelectorAll("tbody tr").length).toBe(1);
+    expect(view.container.querySelector("tbody")?.textContent).toContain("Nordic");
+    cleanup();
+
+    // DashboardGrid wraps panels in ChartDashboardProvider and applies in/between sharedFilters
+    const gridView = render(
+      <DashboardGrid
+        spec={{
+          id: "exec-grid",
+          sharedFilters: [{ field: "region", operator: "in", value: ["NA", "EU"] }],
+          panels: [
+            {
+              panelId: "p-bars",
+              chart: {
+                kind: "cartesian",
+                data: regions,
+                linkField: "region",
+                x: { field: "region" },
+                series: [{ id: "value", mark: "bar", key: "value" }]
+              }
+            }
+          ]
+        }}
+      />
+    );
+    expect(gridView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(2);
+    expect(gridView.container.querySelector("[data-glimmer-x='AS']")).toBeNull();
+    cleanup();
+  });
+
+  it("synchronizes Brush range across LineChart, StockChart, and GanttChart via syncId", () => {
+    const series = Array.from({ length: 12 }, (_, i) => ({
+      date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      open: 100 + i,
+      high: 105 + i,
+      low: 98 + i,
+      close: 102 + i,
+      revenue: 1000 + i * 100
+    }));
+    const tasks = [
+      { id: "t1", name: "Phase 1", start: "2026-01-01", end: "2026-01-06", progress: 0.8 },
+      { id: "t2", name: "Phase 2", start: "2026-01-06", end: "2026-01-12", progress: 0.4 }
+    ];
+
+    const view = render(
+      <ChartDashboardProvider>
+        <LineChart id="brush-line" data={series} width={520} height={240}>
+          <XAxis field="date" />
+          <YAxis />
+          <LineSeries field="revenue" label="Revenue" />
+          <Brush syncId="sync-win" />
+        </LineChart>
+        <StockChart id="brush-stock" data={series} rangeSyncId="sync-win" width={520} height={260} />
+        <GanttChart id="brush-gantt" tasks={tasks} rangeSyncId="sync-win" showNavigator width={520} height={240} />
+      </ChartDashboardProvider>
+    );
+
+    expect(view.container.querySelectorAll("[data-glimmer-chart='brush-stock'] [data-glimmer-role='datum']").length).toBe(12);
+
+    // Drag right handle of LineChart's Brush leftwards to narrow window
+    const brushSvg = view.container.querySelector("[data-glimmer-chart='brush-line'] [data-glimmer-role='brush'] svg")!;
+    const rightHandle = brushSvg.querySelector("[data-glimmer-brush-handle='right']")!;
+    const firePointer = (el: Element, type: "pointerdown" | "pointermove" | "pointerup", clientX: number) => {
+      fireEvent(el, new MouseEvent(type, { bubbles: true, clientX }));
+    };
+    firePointer(rightHandle, "pointerdown", 400);
+    firePointer(brushSvg, "pointermove", 200);
+    firePointer(brushSvg, "pointerup", 200);
+
+    const slicedStockCount = view.container.querySelectorAll(
+      "[data-glimmer-chart='brush-stock'] [data-glimmer-role='datum']"
+    ).length;
+    expect(slicedStockCount).toBeLessThan(12);
+
+    // Double-click brush resets range back to full 12 rows
+    fireEvent.doubleClick(brushSvg);
+    expect(
+      view.container.querySelectorAll("[data-glimmer-chart='brush-stock'] [data-glimmer-role='datum']").length
+    ).toBe(12);
+
+    // extractChartSpec preserves Brush, linkField, and rangeSyncId
+    const extracted = extractChartSpec(
+      <LineChart id="ex" data={series} linkField="date" rangeSyncId="sync-win">
+        <XAxis field="date" />
+        <LineSeries field="revenue" />
+        <Brush syncId="sync-win" defaultRange={[0.2, 0.8]} />
+      </LineChart>
+    );
+    expect(extracted?.linkField).toBe("date");
+    expect(extracted?.rangeSyncId).toBe("sync-win");
+    expect(extracted?.brush).toEqual({ syncId: "sync-win", defaultRange: [0.2, 0.8] });
+    cleanup();
+  });
+
+  it("supports legend solo-series, Show all reset, and shared legend sync across charts", () => {
+    const view = render(
+      <ChartDashboardProvider syncLegend>
+        <LineChart id="legend-a" data={SAMPLE_METRICS} width={500} height={240}>
+          <XAxis field="month" />
+          <YAxis />
+          <LineSeries field="revenue" label="Revenue" />
+          <LineSeries field="cost" label="Cost" />
+          <Legend />
+        </LineChart>
+        <LineChart id="legend-b" data={SAMPLE_METRICS} width={500} height={240}>
+          <XAxis field="month" />
+          <YAxis />
+          <LineSeries field="revenue" label="Revenue" />
+          <LineSeries field="cost" label="Cost" />
+          <Legend />
+        </LineChart>
+      </ChartDashboardProvider>
+    );
+
+    const revBtnA = view.container.querySelector("[data-glimmer-chart='legend-a'] [data-glimmer-legend-item='revenue']")!;
+    // Alt+Click solos 'revenue' and hides 'cost' on BOTH charts
+    fireEvent.click(revBtnA, { altKey: true });
+    expect(view.container.querySelector("[data-glimmer-chart='legend-a'] [data-glimmer-series='cost']")).toBeNull();
+    expect(view.container.querySelector("[data-glimmer-chart='legend-b'] [data-glimmer-series='cost']")).toBeNull();
+    expect(view.container.querySelector("[data-glimmer-chart='legend-a'] [data-glimmer-series='revenue']")).not.toBeNull();
+
+    // Clicking "Show all" restores all series across both charts
+    const showAllBtn = view.container.querySelector("[data-glimmer-chart='legend-a'] [data-glimmer-legend-reset='true']")!;
+    fireEvent.click(showAllBtn);
+    expect(view.container.querySelector("[data-glimmer-chart='legend-a'] [data-glimmer-series='cost']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-chart='legend-b'] [data-glimmer-series='cost']")).not.toBeNull();
+    cleanup();
+  });
+
+  it("exports SVG, CSV, ChartDigest, and TSX via export helpers and ChartExportToolbar", () => {
+    const csv = exportChartCsv([
+      { month: "Jan", revenue: 120000, note: 'Quote "A", B' },
+      { month: "Feb", revenue: 145000, note: "Plain" }
+    ]);
+    expect(csv).toBe('month,revenue,note\nJan,120000,"Quote ""A"", B"\nFeb,145000,Plain\n');
+
+    const chartEl = (
+      <LineChart id="export-target" data={SAMPLE_METRICS} width={500} height={240}>
+        <XAxis field="month" />
+        <YAxis />
+        <LineSeries field="revenue" label="Revenue" />
+      </LineChart>
+    );
+    const extracted = extractChartSpec(chartEl)!;
+    const exported: { kind: string; payload: string }[] = [];
+
+    const view = render(
+      <div>
+        {chartEl}
+        <ChartExportToolbar
+          chartId="export-target"
+          data={SAMPLE_METRICS}
+          spec={extracted}
+          onExport={(kind, payload) => exported.push({ kind, payload })}
+        />
+      </div>
+    );
+
+    const chartRoot = view.container.querySelector("[data-glimmer-chart='export-target']")!;
+    const svgMarkup = serializeChartSvg(chartRoot);
+    expect(svgMarkup).toContain("<svg");
+    expect(svgMarkup).toContain('xmlns="http://www.w3.org/2000/svg"');
+
+    const digest = extractDigestFromElement(chartRoot);
+    expect(digest?.chartId).toBe("export-target");
+    expect(digest?.series[0]?.max?.y).toBe(170_000);
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-export='csv']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-export='svg']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-export='digest']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-export='tsx']")!);
+
+    expect(exported.map((e) => e.kind)).toEqual(["csv", "svg", "digest", "tsx"]);
+    expect(exported[0]?.payload).toContain("Jan,120000,80000");
+    expect(exported[1]?.payload).toContain("<svg");
+    expect(exported[2]?.payload).toContain('"chartId": "export-target"');
+    expect(exported[3]?.payload).toContain("<LineChart");
     cleanup();
   });
 });

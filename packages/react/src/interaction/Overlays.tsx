@@ -45,6 +45,10 @@ export interface ReferenceDotProps {
 }
 
 export interface BrushProps {
+  readonly syncId?: string;
+  readonly defaultRange?: readonly [number, number];
+  readonly range?: readonly [number, number] | null;
+  readonly height?: number;
   readonly onBrushChange?: (range: readonly [number, number] | null) => void;
 }
 
@@ -247,6 +251,8 @@ export function RenderLegendBar(props: {
   readonly items: readonly LegendItemDescriptor[];
   readonly hiddenSeries: ReadonlySet<string>;
   readonly onToggle: (id: string) => void;
+  readonly onSolo?: (id: string) => void;
+  readonly onShowAll?: () => void;
   readonly onHover: (id: string | null) => void;
   readonly theme: ChartThemeTokens;
 }): React.ReactElement | null {
@@ -274,7 +280,24 @@ export function RenderLegendBar(props: {
             type="button"
             data-glimmer-legend-item={item.id}
             aria-pressed={!hidden}
-            onClick={() => props.onToggle(item.id)}
+            title={
+              props.onSolo
+                ? "Click to toggle · Double-click or Alt+Click to solo"
+                : "Click to toggle"
+            }
+            onClick={(e) => {
+              if ((e.altKey || e.metaKey || e.shiftKey) && props.onSolo) {
+                e.preventDefault();
+                props.onSolo(item.id);
+                return;
+              }
+              props.onToggle(item.id);
+            }}
+            onDoubleClick={(e) => {
+              if (!props.onSolo) return;
+              e.preventDefault();
+              props.onSolo(item.id);
+            }}
             onMouseEnter={() => props.onHover(item.id)}
             onMouseLeave={() => props.onHover(null)}
             style={{
@@ -308,6 +331,179 @@ export function RenderLegendBar(props: {
           </button>
         );
       })}
+      {props.hiddenSeries.size > 0 && props.onShowAll ? (
+        <button
+          type="button"
+          data-glimmer-legend-reset="true"
+          onClick={() => props.onShowAll?.()}
+          style={{
+            background: "transparent",
+            border: `1px solid ${props.theme.gridColor}`,
+            borderRadius: 4,
+            padding: "2px 7px",
+            cursor: "pointer",
+            color: props.theme.mutedForeground,
+            fontSize: 11,
+            lineHeight: 1.2,
+            fontFamily: "inherit"
+          }}
+        >
+          Show all
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export interface RenderBrushStripProps {
+  readonly width: number;
+  readonly marginLeft: number;
+  readonly marginRight: number;
+  readonly height?: number;
+  readonly values: readonly (number | null)[];
+  readonly range: readonly [number, number];
+  readonly color?: string;
+  readonly theme: ChartThemeTokens;
+  readonly onRangeChange: (next: readonly [number, number]) => void;
+  readonly onReset?: () => void;
+}
+
+export function RenderBrushStrip(props: RenderBrushStripProps): React.ReactElement | null {
+  const trackW = Math.max(40, props.width - props.marginLeft - props.marginRight);
+  const stripH = Math.max(24, props.height ?? 36);
+  const accent = props.color ?? props.theme.palette[0] ?? "#2563eb";
+
+  const [drag, setDrag] = React.useState<{
+    readonly mode: "window" | "left" | "right";
+    readonly originX: number;
+    readonly origRange: readonly [number, number];
+  } | null>(null);
+
+  const lo = Math.max(0, Math.min(1, props.range[0]));
+  const hi = Math.max(lo + 0.02, Math.min(1, props.range[1]));
+  const winX = lo * trackW;
+  const winW = Math.max(8, (hi - lo) * trackW);
+
+  const validVals = props.values.filter((v): v is number => v !== null && Number.isFinite(v));
+  const minV = validVals.length > 0 ? Math.min(...validVals) : 0;
+  const maxV = validVals.length > 0 ? Math.max(...validVals) : 1;
+  const spanV = maxV - minV || 1;
+
+  const pathD = React.useMemo(() => {
+    if (props.values.length < 2) return "";
+    const pts: string[] = [];
+    for (let i = 0; i < props.values.length; i++) {
+      const v = props.values[i];
+      if (v === null || v === undefined || !Number.isFinite(v)) continue;
+      const x = (i / (props.values.length - 1)) * trackW;
+      const y = stripH - 4 - ((v - minV) / spanV) * (stripH - 8);
+      pts.push(`${pts.length === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return pts.join(" ");
+  }, [props.values, trackW, stripH, minV, spanV]);
+
+  return (
+    <div
+      data-glimmer-role="brush"
+      style={{
+        padding: `2px ${props.marginRight}px 8px ${props.marginLeft}px`,
+        userSelect: "none"
+      }}
+    >
+      <svg
+        width={trackW}
+        height={stripH}
+        viewBox={`0 0 ${trackW} ${stripH}`}
+        style={{ display: "block", width: "100%", height: stripH, overflow: "visible" }}
+        onDoubleClick={() => {
+          props.onRangeChange([0, 1]);
+          props.onReset?.();
+        }}
+        onPointerMove={(e) => {
+          if (!drag) return;
+          const dxFrac = (e.clientX - drag.originX) / Math.max(1, trackW);
+          const [r0, r1] = drag.origRange;
+          const minSpan = 0.04;
+          if (drag.mode === "window") {
+            const w = r1 - r0;
+            const next0 = Math.max(0, Math.min(1 - w, r0 + dxFrac));
+            props.onRangeChange([Number(next0.toFixed(4)), Number((next0 + w).toFixed(4))]);
+          } else if (drag.mode === "left") {
+            const next0 = Math.max(0, Math.min(r1 - minSpan, r0 + dxFrac));
+            props.onRangeChange([Number(next0.toFixed(4)), r1]);
+          } else {
+            const next1 = Math.min(1, Math.max(r0 + minSpan, r1 + dxFrac));
+            props.onRangeChange([r0, Number(next1.toFixed(4))]);
+          }
+        }}
+        onPointerUp={() => setDrag(null)}
+        onPointerLeave={() => setDrag(null)}
+      >
+        <rect
+          x={0}
+          y={0}
+          width={trackW}
+          height={stripH}
+          rx={4}
+          fill={props.theme.gridColor}
+          fillOpacity={0.38}
+          stroke={props.theme.gridColor}
+        />
+        {pathD ? (
+          <path
+            d={pathD}
+            fill="none"
+            stroke={accent}
+            strokeWidth={1.3}
+            strokeOpacity={0.65}
+          />
+        ) : null}
+        <rect
+          data-glimmer-brush-handle="window"
+          x={winX}
+          y={1}
+          width={winW}
+          height={stripH - 2}
+          rx={3}
+          fill={accent}
+          fillOpacity={0.18}
+          stroke={accent}
+          strokeWidth={1.2}
+          style={{ cursor: "grab" }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setDrag({ mode: "window", originX: e.clientX, origRange: [lo, hi] });
+          }}
+        />
+        <rect
+          data-glimmer-brush-handle="left"
+          x={Math.max(0, winX - 3)}
+          y={4}
+          width={6}
+          height={stripH - 8}
+          rx={2}
+          fill={accent}
+          style={{ cursor: "ew-resize" }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setDrag({ mode: "left", originX: e.clientX, origRange: [lo, hi] });
+          }}
+        />
+        <rect
+          data-glimmer-brush-handle="right"
+          x={Math.min(trackW - 6, winX + winW - 3)}
+          y={4}
+          width={6}
+          height={stripH - 8}
+          rx={2}
+          fill={accent}
+          style={{ cursor: "ew-resize" }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setDrag({ mode: "right", originX: e.clientX, origRange: [lo, hi] });
+          }}
+        />
+      </svg>
     </div>
   );
 }

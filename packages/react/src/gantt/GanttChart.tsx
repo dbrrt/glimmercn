@@ -18,6 +18,11 @@ import {
   solveAutoMargins
 } from "../context/ChartContext.js";
 import { RenderTooltipOverlay } from "../interaction/Overlays.js";
+import {
+  clampNormalizedRange,
+  dashboardValuesMatch,
+  useChartDashboard
+} from "../dashboard/DashboardProvider.js";
 
 export type GanttViewMode = "tree" | "resource";
 
@@ -32,6 +37,10 @@ export interface GanttChartProps {
   readonly showNavigator?: boolean;
   readonly showControls?: boolean;
   readonly editable?: boolean;
+  readonly linkField?: string;
+  readonly rangeSyncId?: string;
+  readonly selectedTaskId?: string | null;
+  readonly onTaskClick?: (task: GanttTaskInput) => void;
   readonly onTaskChange?: (
     updatedTask: GanttTaskInput,
     allTasks: readonly GanttTaskInput[]
@@ -109,7 +118,26 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
   const [internalViewMode, setInternalViewMode] = useState<GanttViewMode>(
     props._specOverride?.ganttViewMode ?? "tree"
   );
-  const [navRange, setNavRange] = useState<readonly [number, number]>([0, 1]);
+  const dashboard = useChartDashboard();
+  const effectiveLinkField = props.linkField ?? props._specOverride?.linkField;
+  const effectiveRangeSyncId = props.rangeSyncId ?? props._specOverride?.rangeSyncId;
+  const [localNavRange, setLocalNavRange] = useState<readonly [number, number]>([0, 1]);
+  const navRange: readonly [number, number] = useMemo(() => {
+    if (effectiveRangeSyncId && dashboard?.ranges[effectiveRangeSyncId]) {
+      return clampNormalizedRange(dashboard.ranges[effectiveRangeSyncId]) ?? [0, 1];
+    }
+    return localNavRange;
+  }, [effectiveRangeSyncId, dashboard?.ranges, localNavRange]);
+
+  const setNavRange = (next: readonly [number, number]) => {
+    const clamped = clampNormalizedRange(next) ?? [0, 1];
+    if (effectiveRangeSyncId && dashboard) {
+      dashboard.setRange(effectiveRangeSyncId, clamped);
+    } else {
+      setLocalNavRange(clamped);
+    }
+  };
+
   const [taskOverrides, setTaskOverrides] = useState<
     Readonly<Record<string, { readonly startMs: number; readonly endMs: number }>>
   >({});
@@ -370,6 +398,33 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
     const progress = Math.max(0, Math.min(1, task.progress ?? 0));
     const isMilestone = Boolean(task.milestone) || startMs === endMs;
     const fg = accessibleForeground(barColor);
+    const taskLinkVal =
+      effectiveLinkField === "resource"
+        ? (task.resource ?? task.assignee ?? task.id)
+        : effectiveLinkField === "assignee"
+          ? (task.assignee ?? task.resource ?? task.id)
+          : effectiveLinkField === "name"
+            ? task.name
+            : task.id;
+    const isTaskSelected =
+      (props.selectedTaskId !== undefined && props.selectedTaskId === task.id) ||
+      Boolean(
+        effectiveLinkField &&
+          dashboard?.selection &&
+          dashboardValuesMatch(dashboard.selection.field, effectiveLinkField) &&
+          dashboardValuesMatch(dashboard.selection.value, taskLinkVal)
+      );
+    const hasLinkFilter = Boolean(
+      effectiveLinkField &&
+        dashboard?.selection &&
+        dashboardValuesMatch(dashboard.selection.field, effectiveLinkField)
+    );
+    const handleBarClick = () => {
+      props.onTaskClick?.(task);
+      if (effectiveLinkField && dashboard) {
+        dashboard.toggleSelection(effectiveLinkField, taskLinkVal, props.id ?? "gantt");
+      }
+    };
 
     if (isMilestone) {
       return (
@@ -377,12 +432,15 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
           key={`task-ms-${task.id}`}
           data-glimmer-role="datum"
           data-glimmer-task-id={task.id}
+          data-glimmer-selected={isTaskSelected ? "true" : undefined}
           points={`${x0},${barY + barH / 2 - 7} ${x0 + 7},${barY + barH / 2} ${x0},${barY + barH / 2 + 7} ${x0 - 7},${barY + barH / 2}`}
           fill={barColor}
-          stroke={themeTokens.background}
-          strokeWidth={1.2}
-          style={{ cursor: editable ? "grab" : "default" }}
+          fillOpacity={hasLinkFilter && !isTaskSelected ? 0.32 : 1}
+          stroke={isTaskSelected ? themeTokens.foreground : themeTokens.background}
+          strokeWidth={isTaskSelected ? 2 : 1.2}
+          style={{ cursor: editable ? "grab" : props.onTaskClick || effectiveLinkField ? "pointer" : "default" }}
           onPointerDown={(e) => startTaskDrag(e, task, "move")}
+          onClick={handleBarClick}
           onPointerMove={() =>
             void 0
           }
@@ -396,8 +454,11 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
         data-glimmer-role="datum"
         data-glimmer-task-id={task.id}
         data-glimmer-row-index={rowIdx}
-        style={{ cursor: editable ? "grab" : "default" }}
+        data-glimmer-selected={isTaskSelected ? "true" : undefined}
+        opacity={hasLinkFilter && !isTaskSelected ? 0.35 : 1}
+        style={{ cursor: editable ? "grab" : props.onTaskClick || effectiveLinkField ? "pointer" : "default" }}
         onPointerDown={(e) => startTaskDrag(e, task, "move")}
+        onClick={handleBarClick}
       >
         <rect
           x={x0}
@@ -407,8 +468,8 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
           rx={4}
           fill={barColor}
           fillOpacity={0.32}
-          stroke={barColor}
-          strokeWidth={1}
+          stroke={isTaskSelected ? themeTokens.foreground : barColor}
+          strokeWidth={isTaskSelected ? 2 : 1}
         />
         {progress > 0 ? (
           <rect

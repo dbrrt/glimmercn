@@ -44,6 +44,7 @@ import {
   solveAutoMargins
 } from "../context/ChartContext.js";
 import { RenderTooltipOverlay } from "../interaction/Overlays.js";
+import { clampNormalizedRange, useChartDashboard } from "../dashboard/DashboardProvider.js";
 
 export type StockSeriesMode =
   | "candlestick"
@@ -87,6 +88,7 @@ export interface StockChartProps<TDatum = Record<string, unknown>> {
   readonly showGroupingSelector?: boolean;
   readonly showRangeSelector?: boolean;
   readonly showNavigator?: boolean;
+  readonly rangeSyncId?: string;
   readonly width?: number;
   readonly height?: number;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
@@ -182,8 +184,10 @@ export function StockChart<TDatum = Record<string, unknown>>(
     (typeof series0?.key === "string" ? series0.key : "close");
   const volumeField = props.volumeField ?? "volume";
 
+  const dashboard = useChartDashboard();
+  const effectiveRangeSyncId = props.rangeSyncId ?? props._specOverride?.rangeSyncId;
   const [activePreset, setActivePreset] = useState<StockRangePreset>("All");
-  const [rangeIndices, setRangeIndices] = useState<readonly [number, number] | null>(null);
+  const [localRangeIndices, setLocalRangeIndices] = useState<readonly [number, number] | null>(null);
   const [grouping, setGrouping] = useState<StockDataGrouping>(
     props.dataGrouping ?? props._specOverride?.dataGrouping ?? "none"
   );
@@ -228,6 +232,30 @@ export function StockChart<TDatum = Record<string, unknown>>(
   );
 
   const totalCount = groupedData.length;
+  const rangeIndices: readonly [number, number] | null = useMemo(() => {
+    if (effectiveRangeSyncId && dashboard?.ranges[effectiveRangeSyncId] && totalCount > 1) {
+      const [f0, f1] = clampNormalizedRange(dashboard.ranges[effectiveRangeSyncId]) ?? [0, 1];
+      if (f0 <= 0.001 && f1 >= 0.999) return null;
+      const s = Math.max(0, Math.min(totalCount - 2, Math.floor(f0 * (totalCount - 1))));
+      const e = Math.max(s + 1, Math.min(totalCount - 1, Math.ceil(f1 * (totalCount - 1))));
+      return [s, e];
+    }
+    return localRangeIndices;
+  }, [effectiveRangeSyncId, dashboard?.ranges, totalCount, localRangeIndices]);
+
+  const setRangeIndices = (next: readonly [number, number] | null) => {
+    if (effectiveRangeSyncId && dashboard) {
+      if (!next || totalCount <= 1) {
+        dashboard.setRange(effectiveRangeSyncId, [0, 1]);
+      } else {
+        const denom = Math.max(1, totalCount - 1);
+        dashboard.setRange(effectiveRangeSyncId, [next[0] / denom, next[1] / denom]);
+      }
+      return;
+    }
+    setLocalRangeIndices(next);
+  };
+
   const startIdx = Math.max(0, Math.min(totalCount - 1, rangeIndices?.[0] ?? 0));
   const endIdx = Math.max(startIdx, Math.min(totalCount - 1, rangeIndices?.[1] ?? Math.max(0, totalCount - 1)));
   const visibleRows = totalCount > 0 ? groupedData.slice(startIdx, endIdx + 1) : [];

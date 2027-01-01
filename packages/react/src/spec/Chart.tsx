@@ -1,10 +1,15 @@
 import React, { useMemo } from "react";
 import {
   computeDashboardDigest,
+  matchesFilterPredicate,
   parseStreamingChartSpec,
   type ChartSpec,
   type DashboardSpec
 } from "@glimmercn/digest";
+import {
+  ChartDashboardProvider,
+  useChartDashboard
+} from "../dashboard/DashboardProvider.js";
 import {
   AreaChart,
   BarChart,
@@ -736,7 +741,9 @@ export function extractChartSpec(
       ...(typeof p.dataGrouping === "string"
         ? { dataGrouping: p.dataGrouping as ChartSpec["dataGrouping"] }
         : {}),
-      ...(typeof p.comparePercent === "boolean" ? { comparePercent: p.comparePercent } : {})
+      ...(typeof p.comparePercent === "boolean" ? { comparePercent: p.comparePercent } : {}),
+      ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
+      ...(typeof p.rangeSyncId === "string" ? { rangeSyncId: p.rangeSyncId } : {})
     };
   }
 
@@ -763,6 +770,7 @@ export function extractChartSpec(
         ? { colorAxisScale: p.colorAxisScale as ChartSpec["colorAxisScale"] }
         : {}),
       ...(typeof p.colorAxisSteps === "number" ? { colorAxisSteps: p.colorAxisSteps } : {}),
+      ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
       x: { field: joinBy },
       series: [{ id: valueField, mark: mode, key: valueField }]
     };
@@ -780,6 +788,8 @@ export function extractChartSpec(
         ? { ganttViewMode: p.viewMode as ChartSpec["ganttViewMode"] }
         : {}),
       ...(typeof p.showNavigator === "boolean" ? { showNavigator: p.showNavigator } : {}),
+      ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
+      ...(typeof p.rangeSyncId === "string" ? { rangeSyncId: p.rangeSyncId } : {}),
       series: [{ id: "gantt", mark: "gantt", key: "progress" }]
     };
   }
@@ -953,6 +963,14 @@ export function extractChartSpec(
   const match = cartesianComponentMarks.get(element.type);
   if (match) {
     const parsed = parseCartesianChildren(p.children as React.ReactNode, match.mark, data);
+    const extractedBrush: ChartSpec["brush"] | undefined = parsed.brush
+      ? parsed.brush.syncId || parsed.brush.defaultRange
+        ? {
+            ...(parsed.brush.syncId ? { syncId: parsed.brush.syncId } : {}),
+            ...(parsed.brush.defaultRange ? { defaultRange: parsed.brush.defaultRange } : {})
+          }
+        : true
+      : undefined;
     return {
       ...(id ? { id } : {}),
       kind: match.kind,
@@ -962,7 +980,10 @@ export function extractChartSpec(
       ...(parsed.x ? { x: parsed.x } : {}),
       y: parsed.yAxes,
       series: parsed.series,
-      ...(parsed.annotations.length > 0 ? { annotations: parsed.annotations } : {})
+      ...(parsed.annotations.length > 0 ? { annotations: parsed.annotations } : {}),
+      ...(extractedBrush !== undefined ? { brush: extractedBrush } : {}),
+      ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
+      ...(typeof p.rangeSyncId === "string" ? { rangeSyncId: p.rangeSyncId } : {})
     };
   }
 
@@ -1072,12 +1093,14 @@ export function StreamingChart(props: StreamingChartProps): React.ReactElement {
 export interface DashboardGridProps {
   readonly spec: DashboardSpec;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly syncLegend?: boolean;
 }
 
-export function DashboardGrid(props: DashboardGridProps): React.ReactElement {
+function DashboardGridInner(props: DashboardGridProps): React.ReactElement {
   const cols = Math.max(1, Math.min(12, props.spec.columns ?? 12));
   const dashboardDigest = useMemo(() => computeDashboardDigest(props.spec), [props.spec]);
-  const filters = props.spec.sharedFilters ?? [];
+  const dashboard = useChartDashboard();
+  const filters = dashboard?.filters ?? props.spec.sharedFilters ?? [];
 
   return (
     <div
@@ -1094,9 +1117,7 @@ export function DashboardGrid(props: DashboardGridProps): React.ReactElement {
         const filteredRows =
           filters.length > 0
             ? panel.chart.data.filter((row) =>
-                filters.every((f) =>
-                  f.operator === "eq" ? row[f.field] === f.value : true
-                )
+                filters.every((f) => matchesFilterPredicate(row, f))
               )
             : panel.chart.data;
 
@@ -1117,5 +1138,20 @@ export function DashboardGrid(props: DashboardGridProps): React.ReactElement {
         }}
       />
     </div>
+  );
+}
+
+export function DashboardGrid(props: DashboardGridProps): React.ReactElement {
+  const outerDashboard = useChartDashboard();
+  if (outerDashboard) {
+    return <DashboardGridInner {...props} />;
+  }
+  return (
+    <ChartDashboardProvider
+      defaultFilters={props.spec.sharedFilters ?? []}
+      {...(props.syncLegend !== undefined ? { syncLegend: props.syncLegend } : {})}
+    >
+      <DashboardGridInner {...props} />
+    </ChartDashboardProvider>
   );
 }

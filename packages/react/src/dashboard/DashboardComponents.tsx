@@ -3,6 +3,7 @@ import { formatValue, isFiniteNumber, type ValueFormatPreset } from "@glimmercn/
 import { humanizeKey } from "@glimmercn/digest";
 import { resolveThemeTokens } from "../context/ChartContext.js";
 import { Sparkline } from "../micro/MicroCharts.js";
+import { dashboardValuesMatch, useChartDashboard } from "./DashboardProvider.js";
 
 export interface KpiCardProps {
   readonly id?: string;
@@ -15,14 +16,25 @@ export interface KpiCardProps {
   readonly sparklineData?: readonly (number | Record<string, unknown>)[];
   readonly sparklineField?: string;
   readonly color?: string;
+  readonly linkField?: string;
+  readonly linkValue?: string | number;
+  readonly onClick?: () => void;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
   readonly className?: string;
   readonly style?: React.CSSProperties;
 }
 
 export function KpiCard(props: KpiCardProps): React.ReactElement {
+  const dashboard = useChartDashboard();
   const theme = useMemo(() => resolveThemeTokens(props.theme ?? "auto"), [props.theme]);
   const accent = props.color ?? theme.palette[0] ?? "#2563eb";
+  const isSelected = Boolean(
+    props.linkField &&
+      props.linkValue !== undefined &&
+      dashboard?.selection &&
+      dashboardValuesMatch(dashboard.selection.field, props.linkField) &&
+      dashboardValuesMatch(dashboard.selection.value, props.linkValue)
+  );
   const formattedValue =
     typeof props.value === "number"
       ? formatValue(props.value, props.format ?? "compact")
@@ -48,11 +60,24 @@ export function KpiCard(props: KpiCardProps): React.ReactElement {
     );
   }, [props.sparklineData, props.sparklineField]);
 
+  const interactive = Boolean(props.onClick || (props.linkField && props.linkValue !== undefined));
+
   return (
     <div
       data-glimmer-role="kpi-card"
+      data-glimmer-selected={isSelected ? "true" : undefined}
       {...(props.id ? { id: props.id } : {})}
       className={props.className}
+      onClick={
+        interactive
+          ? () => {
+              props.onClick?.();
+              if (props.linkField && props.linkValue !== undefined && dashboard) {
+                dashboard.toggleSelection(props.linkField, props.linkValue, props.id ?? "kpi");
+              }
+            }
+          : undefined
+      }
       style={{
         display: "flex",
         flexDirection: "column",
@@ -61,7 +86,8 @@ export function KpiCard(props: KpiCardProps): React.ReactElement {
         borderRadius: 10,
         background: theme.background,
         color: theme.foreground,
-        border: `1px solid ${theme.gridColor}`,
+        border: `1.5px solid ${isSelected ? accent : theme.gridColor}`,
+        cursor: interactive ? "pointer" : undefined,
         fontFamily: "system-ui, -apple-system, sans-serif",
         ...props.style
       }}
@@ -167,6 +193,8 @@ export interface DataGridProps<TDatum = Record<string, unknown>> {
   readonly searchable?: boolean;
   readonly sortable?: boolean;
   readonly selectedRowIndex?: number | null;
+  readonly linkField?: string;
+  readonly filterByDashboard?: boolean;
   readonly onRowClick?: (row: TDatum, index: number) => void;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
   readonly className?: string;
@@ -176,6 +204,7 @@ export interface DataGridProps<TDatum = Record<string, unknown>> {
 export function DataGrid<TDatum = Record<string, unknown>>(
   props: DataGridProps<TDatum>
 ): React.ReactElement {
+  const dashboard = useChartDashboard();
   const theme = useMemo(() => resolveThemeTokens(props.theme ?? "auto"), [props.theme]);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -183,7 +212,20 @@ export function DataGrid<TDatum = Record<string, unknown>>(
   const [page, setPage] = useState(0);
 
   const pageSize = Math.max(1, props.pageSize ?? 10);
-  const rows = props.data as readonly Record<string, unknown>[];
+  const rawRows = props.data as readonly Record<string, unknown>[];
+  const rows = useMemo(() => {
+    if (!dashboard || props.filterByDashboard === false) return rawRows;
+    const gridId = props.id ?? "grid";
+    const shouldApplySelection = Boolean(
+      dashboard.selection &&
+        props.filterByDashboard &&
+        dashboard.selection.sourceId !== gridId
+    );
+    return dashboard.filterRows(rawRows, {
+      applySelection: shouldApplySelection,
+      ...(props.linkField ? { selectionField: props.linkField } : {})
+    });
+  }, [rawRows, dashboard, props.filterByDashboard, props.linkField, props.id]);
 
   const columns = useMemo<readonly DataGridColumn<Record<string, unknown>>[]>(() => {
     if (props.columns && props.columns.length > 0) {
@@ -368,15 +410,30 @@ export function DataGrid<TDatum = Record<string, unknown>>(
               </tr>
             ) : (
               pageRows.map(({ row, originalIndex }) => {
-                const isSelected = props.selectedRowIndex === originalIndex;
+                const isDashboardSelected = Boolean(
+                  props.linkField &&
+                    dashboard?.selection &&
+                    dashboardValuesMatch(dashboard.selection.field, props.linkField) &&
+                    dashboardValuesMatch(dashboard.selection.value, row[props.linkField])
+                );
+                const isSelected = props.selectedRowIndex === originalIndex || isDashboardSelected;
                 return (
                   <tr
                     key={`row-${originalIndex}`}
                     data-glimmer-grid-row={originalIndex}
-                    onClick={() => props.onRowClick?.(row as unknown as TDatum, originalIndex)}
+                    data-glimmer-selected={isSelected ? "true" : undefined}
+                    onClick={() => {
+                      props.onRowClick?.(row as unknown as TDatum, originalIndex);
+                      if (props.linkField && dashboard) {
+                        const val = row[props.linkField];
+                        if (typeof val === "string" || typeof val === "number") {
+                          dashboard.toggleSelection(props.linkField, val, props.id ?? "grid");
+                        }
+                      }
+                    }}
                     style={{
                       background: isSelected ? "rgba(37, 99, 235, 0.12)" : "transparent",
-                      cursor: props.onRowClick ? "pointer" : "default",
+                      cursor: props.onRowClick || props.linkField ? "pointer" : "default",
                       borderBottom: `1px solid ${theme.gridColor}`
                     }}
                   >

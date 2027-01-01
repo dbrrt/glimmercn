@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { PALETTE_CVD_SAFE, PALETTE_DEFAULT } from "@glimmercn/primitives";
 import type { ChartDigest, ChartKind, ChartStatus } from "@glimmercn/digest";
+import { useChartDashboard } from "../dashboard/DashboardProvider.js";
 
 export interface Margin {
   readonly top: number;
@@ -239,6 +240,8 @@ export interface ChartContextValue {
   readonly highlightedSeriesId: string | null;
   readonly interaction: InteractionState;
   toggleSeries(seriesId: string): void;
+  soloSeries(seriesId: string, allSeriesIds: readonly string[]): void;
+  showAllSeries(): void;
   setHighlightedSeriesId(seriesId: string | null): void;
   setInteraction(next: InteractionState): void;
 }
@@ -308,19 +311,51 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
     props.onContainerMeasure?.(measured);
   }, [measured.width, measured.height]);
 
-  const [hiddenSeries, setHiddenSeries] = useState<ReadonlySet<string>>(() => new Set());
+  const dashboard = useChartDashboard();
+  const [localHiddenSeries, setLocalHiddenSeries] = useState<ReadonlySet<string>>(() => new Set());
   const [highlightedSeriesId, setHighlightedSeriesId] = useState<string | null>(null);
   const [interaction, setInteraction] = useState<InteractionState>(IDLE_INTERACTION);
 
   const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? "auto"), [props.theme]);
 
+  const useSharedLegend = Boolean(dashboard?.syncLegend);
+  const hiddenSeries = useSharedLegend ? dashboard!.hiddenSeries : localHiddenSeries;
+
   const toggleSeries = (seriesId: string) => {
-    setHiddenSeries((prev) => {
+    if (useSharedLegend) {
+      dashboard!.toggleSharedSeries(seriesId);
+      return;
+    }
+    setLocalHiddenSeries((prev) => {
       const next = new Set(prev);
       if (next.has(seriesId)) next.delete(seriesId);
       else next.add(seriesId);
       return next;
     });
+  };
+
+  const soloSeries = (seriesId: string, allSeriesIds: readonly string[]) => {
+    if (useSharedLegend) {
+      dashboard!.soloSharedSeries(seriesId, allSeriesIds);
+      return;
+    }
+    setLocalHiddenSeries((prev) => {
+      const others = allSeriesIds.filter((id) => id !== seriesId);
+      const alreadySolo =
+        !prev.has(seriesId) && others.length > 0 && others.every((id) => prev.has(id));
+      if (alreadySolo) {
+        return new Set();
+      }
+      return new Set(others);
+    });
+  };
+
+  const showAllSeries = () => {
+    if (useSharedLegend) {
+      dashboard!.showAllSharedSeries();
+      return;
+    }
+    setLocalHiddenSeries(new Set());
   };
 
   const ctxValue: ChartContextValue = {
@@ -334,6 +369,8 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
     highlightedSeriesId,
     interaction,
     toggleSeries,
+    soloSeries,
+    showAllSeries,
     setHighlightedSeriesId,
     setInteraction
   };

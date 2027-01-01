@@ -63,15 +63,18 @@ import {
   type TooltipPayloadItem
 } from "../context/ChartContext.js";
 import {
+  Brush,
   Legend,
   ReferenceArea,
   ReferenceDot,
   ReferenceLine,
   RenderAnnotations,
+  RenderBrushStrip,
   RenderCrosshair,
   RenderLegendBar,
   RenderTooltipOverlay,
   Tooltip,
+  type BrushProps,
   type LegendProps,
   type ReferenceAreaProps,
   type ReferenceDotProps,
@@ -79,6 +82,11 @@ import {
   type ResolvedAnnotation,
   type TooltipProps
 } from "../interaction/Overlays.js";
+import {
+  clampNormalizedRange,
+  dashboardValuesMatch,
+  useChartDashboard
+} from "../dashboard/DashboardProvider.js";
 
 export interface BaseSeriesProps<TDatum = Record<string, unknown>> {
   readonly id?: string;
@@ -195,6 +203,9 @@ export interface CartesianChartProps<TDatum = Record<string, unknown>> {
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
   readonly digest?: boolean | DigestOptions;
   readonly animate?: boolean;
+  readonly linkField?: string;
+  readonly rangeSyncId?: string;
+  readonly onDatumClick?: (datum: TDatum, index: number) => void;
   readonly className?: string;
   readonly style?: React.CSSProperties;
   readonly children?: React.ReactNode;
@@ -213,6 +224,7 @@ interface ParsedCartesianConfig<TDatum> {
   })[];
   readonly annotations: readonly AnnotationSpec[];
   readonly tooltip: TooltipProps | null;
+  readonly brush: BrushProps | null;
   readonly showLegend: boolean;
 }
 
@@ -238,6 +250,7 @@ export function parseCartesianChildren<TDatum>(
   const annotations: AnnotationSpec[] = [];
   let tooltip: TooltipProps | null = null;
   let hasExplicitTooltip = false;
+  let brush: BrushProps | null = null;
   let showLegend = false;
   let hasExplicitLegend = false;
 
@@ -371,6 +384,8 @@ export function parseCartesianChildren<TDatum>(
         hasExplicitTooltip = true;
         const tp = p as TooltipProps;
         tooltip = tp.enabled === false ? null : tp;
+      } else if (nodeType === "Brush") {
+        brush = p as BrushProps;
       } else if (nodeType === "Legend") {
         hasExplicitLegend = true;
         showLegend = true;
@@ -424,6 +439,7 @@ export function parseCartesianChildren<TDatum>(
     series,
     annotations,
     tooltip,
+    brush,
     showLegend
   };
 }
@@ -518,10 +534,19 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
   const width = props.width ?? containerSize.width;
   const height = props.height ?? containerSize.height;
 
+  const dashboard = useChartDashboard();
+  const [localBrushRange, setLocalBrushRange] = useState<readonly [number, number]>([0, 1]);
+
   const normalized = useMemo(() => {
     if (props._specOverride) {
       const sp = props._specOverride;
       const yAxes = Array.isArray(sp.y) ? sp.y : sp.y ? [sp.y] : [{ id: "left" as const, orientation: "left" as const }];
+      const specBrush: BrushProps | null =
+        sp.brush === true
+          ? {}
+          : sp.brush && typeof sp.brush === "object"
+            ? sp.brush
+            : null;
       return {
         spec: sp,
         x: sp.x,
@@ -530,6 +555,7 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
         series: sp.series as ParsedCartesianConfig<TDatum>["series"],
         annotations: sp.annotations ?? [],
         tooltip: sp.tooltip === false ? null : ({} as TooltipProps),
+        brush: specBrush,
         showLegend: sp.legend ?? sp.series.length > 1
       };
     }
@@ -546,6 +572,8 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
       y: parsed.yAxes,
       series: parsed.series,
       ...(parsed.annotations.length > 0 ? { annotations: parsed.annotations } : {}),
+      ...(props.linkField ? { linkField: props.linkField } : {}),
+      ...(props.rangeSyncId ? { rangeSyncId: props.rangeSyncId } : {}),
       ...(props.theme ? { theme: props.theme } : {}),
       ...(props.digest !== undefined ? { digest: props.digest } : {})
     };
@@ -564,6 +592,8 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
     props.title,
     props.description,
     props.layout,
+    props.linkField,
+    props.rangeSyncId,
     props.theme,
     props.digest
   ]);
@@ -573,16 +603,49 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
     normalized.spec.theme
   ]);
 
-  // Preprocess special statistical datasets (histogram auto-binning, waterfall running totals)
-  const effectiveData = useMemo(() => {
+  const linkField = props.linkField ?? normalized.spec.linkField;
+  const brushConfig = normalized.brush;
+  const brushSyncId = brushConfig?.syncId ?? props.rangeSyncId ?? normalized.spec.rangeSyncId;
+  const activeBrushRange: readonly [number, number] = useMemo(() => {
+    if (brushConfig?.range) return clampNormalizedRange(brushConfig.range) ?? [0, 1];
+    if (brushSyncId && dashboard?.ranges[brushSyncId]) {
+      return clampNormalizedRange(dashboard.ranges[brushSyncId]) ?? [0, 1];
+    }
+    if (brushConfig?.defaultRange) return clampNormalizedRange(brushConfig.defaultRange) ?? [0, 1];
+    return localBrushRange;
+  }, [brushConfig, brushSyncId, dashboard?.ranges, localBrushRange]);
+
+  const handleBrushRangeChange = (next: readonly [number, number]) => {
+    const clamped = clampNormalizedRange(next) ?? [0, 1];
+    if (!brushConfig?.range) {
+      if (brushSyncId && dashboard) {
+        dashboard.setRange(brushSyncId, clamped);
+      } else {
+        setLocalBrushRange(clamped);
+      }
+    }
+    brushConfig?.onBrushChange?.(clamped);
+  };
+
+  // Preprocess special statistical datasets (histogram auto-binning, dashboard filtering, brush slicing)
+  const fullData = useMemo(() => {
+    let baseData = normalized.spec.data;
+    if (dashboard) {
+      baseData = dashboard.filterRows(baseData as readonly Record<string, unknown>[], {
+        ...(linkField ? { excludeField: linkField } : {}),
+        applySelection: Boolean(
+          dashboard.selection && (!linkField || !dashboardValuesMatch(dashboard.selection.field, linkField))
+        )
+      }) as unknown as readonly TDatum[];
+    }
     const kind = normalized.spec.kind;
     if (kind === "histogram" && normalized.series.length > 0) {
       const s0 = normalized.series[0]!;
       // If rows do not already have x0/x1 bins, bin the target numeric field
-      const firstRow = normalized.spec.data[0] as Record<string, unknown> | undefined;
+      const firstRow = baseData[0] as Record<string, unknown> | undefined;
       if (firstRow && !("binLabel" in firstRow)) {
         const buckets = bin({
-          data: normalized.spec.data,
+          data: baseData,
           value: (d, idx) => getNumeric(d, s0.key, idx),
           ...(s0.bins ? { thresholds: s0.bins } : {})
         });
@@ -592,8 +655,24 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
         })) as unknown as readonly TDatum[];
       }
     }
-    return normalized.spec.data;
-  }, [normalized.spec, normalized.series]);
+    return baseData;
+  }, [normalized.spec, normalized.series, dashboard, linkField]);
+
+  const effectiveData = useMemo(() => {
+    if (!brushConfig && !brushSyncId) return fullData;
+    if (fullData.length <= 2) return fullData;
+    const [r0, r1] = activeBrushRange;
+    if (r0 <= 0.001 && r1 >= 0.999) return fullData;
+    const startIdx = Math.max(0, Math.min(fullData.length - 2, Math.floor(r0 * (fullData.length - 1))));
+    const endIdx = Math.max(startIdx + 1, Math.min(fullData.length - 1, Math.ceil(r1 * (fullData.length - 1))));
+    return fullData.slice(startIdx, endIdx + 1);
+  }, [fullData, brushConfig, brushSyncId, activeBrushRange]);
+
+  const brushValues = useMemo(() => {
+    if (!brushConfig || normalized.series.length === 0) return [];
+    const s0 = normalized.series[0]!;
+    return fullData.map((row, idx) => getNumeric(row, s0.key, idx));
+  }, [brushConfig, normalized.series, fullData]);
 
   const effectiveSpec = useMemo<ChartSpec<TDatum>>(() => {
     if (normalized.spec.kind === "histogram" && effectiveData !== normalized.spec.data) {
@@ -847,6 +926,10 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
       digest={digest}
       isHorizontalBar={isHorizontalBar}
       onContainerMeasure={setContainerSize}
+      brushValues={brushValues}
+      brushRange={activeBrushRange}
+      onBrushRangeChange={handleBrushRangeChange}
+      linkField={linkField}
     />
   );
 }
@@ -862,6 +945,7 @@ function StandardCartesianRenderer<TDatum>(props: {
     readonly series: ParsedCartesianConfig<TDatum>["series"];
     readonly annotations: readonly AnnotationSpec[];
     readonly tooltip: TooltipProps | null;
+    readonly brush: BrushProps | null;
     readonly showLegend: boolean;
   };
   readonly viewport: ReturnType<typeof solveAutoMargins>;
@@ -869,6 +953,10 @@ function StandardCartesianRenderer<TDatum>(props: {
   readonly digest: ReturnType<typeof computeChartDigest>;
   readonly isHorizontalBar: boolean;
   readonly onContainerMeasure: (s: { width: number; height: number }) => void;
+  readonly brushValues: readonly (number | null)[];
+  readonly brushRange: readonly [number, number];
+  readonly onBrushRangeChange: (next: readonly [number, number]) => void;
+  readonly linkField?: string | undefined;
 }): React.ReactElement {
   const {
     chartProps,
@@ -881,6 +969,7 @@ function StandardCartesianRenderer<TDatum>(props: {
     isHorizontalBar
   } = props;
 
+  const dashboard = useChartDashboard();
   const xEnc = effectiveSpec.x;
   const leftAxisEnc =
     normalized.yAxes.find((a) => (a.id ?? a.orientation ?? "left") === "left") ??
@@ -955,17 +1044,40 @@ function StandardCartesianRenderer<TDatum>(props: {
         });
         return { xLabel, px, py, items };
       }}
-      footerSlot={(ctx) =>
-        normalized.showLegend && seriesMeta.length > 0 ? (
-          <RenderLegendBar
-            items={seriesMeta.map((s) => ({ id: s.id, label: s.label, color: s.color }))}
-            hiddenSeries={ctx.hiddenSeries}
-            onToggle={ctx.toggleSeries}
-            onHover={ctx.setHighlightedSeriesId}
-            theme={themeTokens}
-          />
-        ) : null
-      }
+      footerSlot={(ctx) => (
+        <>
+          {normalized.brush ? (
+            <RenderBrushStrip
+              width={viewport.width}
+              marginLeft={viewport.margin.left}
+              marginRight={viewport.margin.right}
+              {...(normalized.brush.height !== undefined ? { height: normalized.brush.height } : {})}
+              values={props.brushValues}
+              range={props.brushRange}
+              color={seriesMeta[0]?.color}
+              theme={themeTokens}
+              onRangeChange={props.onBrushRangeChange}
+              onReset={() => normalized.brush?.onBrushChange?.(null)}
+            />
+          ) : null}
+          {normalized.showLegend && seriesMeta.length > 0 ? (
+            <RenderLegendBar
+              items={seriesMeta.map((s) => ({ id: s.id, label: s.label, color: s.color }))}
+              hiddenSeries={ctx.hiddenSeries}
+              onToggle={ctx.toggleSeries}
+              onSolo={(id) =>
+                ctx.soloSeries(
+                  id,
+                  seriesMeta.map((s) => s.id)
+                )
+              }
+              onShowAll={ctx.showAllSeries}
+              onHover={ctx.setHighlightedSeriesId}
+              theme={themeTokens}
+            />
+          ) : null}
+        </>
+      )}
       htmlOverlaySlot={(ctx) => (
         <>
           {normalized.tooltip ? (
@@ -1925,6 +2037,18 @@ function StandardCartesianRenderer<TDatum>(props: {
                             }
                             const top = Math.min(py0, py1);
                             const rh = Math.max(1, Math.abs(py1 - py0));
+                            const rawX = rawXList[idx];
+                            const selField = props.linkField;
+                            const rowLinkVal =
+                              selField && row && typeof row === "object"
+                                ? (row as Record<string, unknown>)[selField]
+                                : rawX;
+                            const isDashboardFiltered =
+                              Boolean(selField && dashboard?.selection) &&
+                              dashboardValuesMatch(dashboard!.selection!.field, selField);
+                            const isSelectedDatum =
+                              isDashboardFiltered &&
+                              dashboardValuesMatch(dashboard!.selection!.value, rowLinkVal);
 
                             return (
                               <rect
@@ -1932,14 +2056,25 @@ function StandardCartesianRenderer<TDatum>(props: {
                                 data-glimmer-role="datum"
                                 data-glimmer-series={s.id}
                                 data-glimmer-index={idx}
-                                data-glimmer-x={String(rawXList[idx])}
+                                data-glimmer-x={String(rawX)}
                                 data-glimmer-y={val}
+                                data-glimmer-selected={isSelectedDatum ? "true" : undefined}
                                 x={Number(rx.toFixed(2))}
                                 y={Number(top.toFixed(2))}
                                 width={Number(singleW.toFixed(2))}
                                 height={Number(rh.toFixed(2))}
                                 rx={s.radius ?? 3}
                                 fill={s.color}
+                                fillOpacity={isDashboardFiltered && !isSelectedDatum ? 0.3 : 1}
+                                stroke={isSelectedDatum ? themeTokens.foreground : undefined}
+                                strokeWidth={isSelectedDatum ? 1.8 : undefined}
+                                style={chartProps.onDatumClick || selField ? { cursor: "pointer" } : undefined}
+                                onClick={() => {
+                                  chartProps.onDatumClick?.(row, idx);
+                                  if (selField && dashboard && (typeof rowLinkVal === "string" || typeof rowLinkVal === "number")) {
+                                    dashboard.toggleSelection(selField, rowLinkVal, ctx.chartId);
+                                  }
+                                }}
                               />
                             );
                           })}
@@ -2200,6 +2335,20 @@ function StandardCartesianRenderer<TDatum>(props: {
                 }}
                 onClick={() => {
                   if (ctx.interaction.activeIndex >= 0) {
+                    const idx = ctx.interaction.activeIndex;
+                    const row = effectiveData[idx];
+                    if (row !== undefined) {
+                      chartProps.onDatumClick?.(row, idx);
+                      if (props.linkField && dashboard) {
+                        const rawVal =
+                          row && typeof row === "object" && props.linkField in (row as Record<string, unknown>)
+                            ? (row as Record<string, unknown>)[props.linkField]
+                            : rawXList[idx];
+                        if (typeof rawVal === "string" || typeof rawVal === "number") {
+                          dashboard.toggleSelection(props.linkField, rawVal, ctx.chartId);
+                        }
+                      }
+                    }
                     ctx.setInteraction({
                       ...ctx.interaction,
                       mode: ctx.interaction.mode === "pinned" ? "hovering" : "pinned"
@@ -2304,6 +2453,7 @@ export function createTypedChart<TDatum extends Record<string, unknown>>() {
     Grid,
     Tooltip,
     Legend,
+    Brush,
     ReferenceLine,
     ReferenceArea,
     ReferenceDot
