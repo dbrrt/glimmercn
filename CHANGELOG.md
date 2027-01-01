@@ -22,6 +22,7 @@ Notable changes to glimmercn are recorded here. The format is based on [Keep a C
 ### Fixed
 
 - **digest:** `parseStreamingChartSpec()` falls back to the last complete value when a chunk is cut inside a key, number, or literal, and no longer reports partial numbers.
+- **react:** `WordCloudChart` reads the `text` field and `VectorChart` the `length` field by default, instead of showing a missing-field diagnostic.
 - **react:** `StreamingChart` holds back unfinished rows and series instead of flashing errors while a spec streams in.
 - **storybook:** The streaming chart story stops when the spec is complete instead of looping.
 - **react, primitives:** Overlapping axes, legends, diagnostics, and tooltips.

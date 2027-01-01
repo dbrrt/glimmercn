@@ -543,7 +543,11 @@ export function WordCloudChart<TDatum = Record<string, unknown>>(
   const width = props.width ?? size.width;
   const height = props.height ?? size.height;
   const rows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
-  const textField = props.textField ?? props._specOverride?.x?.field ?? "name";
+  const textField =
+    props.textField ??
+    props.categoryField ??
+    props._specOverride?.x?.field ??
+    (rows[0] && !("text" in rows[0]) && "name" in rows[0] ? "name" : "text");
   const weightField =
     props.weightField ??
     props.valueField ??

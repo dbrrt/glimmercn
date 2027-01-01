@@ -1113,7 +1113,11 @@ export function VectorChart<TDatum = Record<string, unknown>>(
   const yField = props.yField ?? props._specOverride?.series[0]?.yField ?? "y";
   const lengthField =
     props.lengthField ??
-    (typeof props._specOverride?.series[0]?.key === "string" ? props._specOverride.series[0].key : "magnitude");
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : rows[0] && !("magnitude" in rows[0]) && "length" in rows[0]
+        ? "length"
+        : "magnitude");
   const directionField = props.directionField ?? props._specOverride?.series[0]?.y0Key ?? "direction";
 
   const spec = useMemo<ChartSpec<Record<string, unknown>>>(

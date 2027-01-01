@@ -470,6 +470,11 @@ describe("@glimmercn/react", () => {
       const view = render(el);
       expect(view.container.querySelector("[data-glimmer-chart]")).not.toBeNull();
       expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      expect(
+        view.container.querySelector("[data-glimmer-role='diagnostic-banner']")?.textContent ?? null,
+        String(el.key)
+      ).toBeNull();
+      if (el.type === WordCloudChart) expect(view.container.textContent).toContain("Glimmer");
       cleanup();
     }
 
