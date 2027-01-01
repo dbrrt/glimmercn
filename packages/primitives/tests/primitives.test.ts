@@ -31,7 +31,30 @@ import {
   summarizeSeries,
   symbolPath,
   treeLayout,
-  treemapLayout
+  treemapLayout,
+  WORLD_REGIONS_GEOJSON,
+  createGeoProjection,
+  geoPath,
+  geoCentroid,
+  computeSMA,
+  computeEMA,
+  computeBollingerBands,
+  computeRSI,
+  computeMACD,
+  computeVWAP,
+  computeHeikinAshi,
+  computeKagi,
+  computeRenko,
+  computePointAndFigure,
+  normalizePercentChange,
+  computeForceGraphLayout,
+  computePackedBubblesLayout,
+  computeOrgChartLayout,
+  computeVennLayout,
+  computeWordCloudLayout,
+  computeStreamgraphStacks,
+  computeTilemapCellPath,
+  flattenGanttTasks
 } from "@glimmercn/primitives";
 
 describe("@glimmercn/primitives", () => {
@@ -224,5 +247,136 @@ describe("@glimmercn/primitives", () => {
     ]);
     expect(chord.groups.length).toBe(3);
     expect(chord.chords.length).toBeGreaterThan(0);
+  });
+
+  it("computes geo projections, SVG paths, centroids, and built-in world regions", () => {
+    expect(WORLD_REGIONS_GEOJSON.features.length).toBe(6);
+    for (const type of ["equirectangular", "mercator", "naturalEarth", "orthographic"] as const) {
+      const proj = createGeoProjection(WORLD_REGIONS_GEOJSON.features, 600, 320, { type });
+      const pt = proj.project(0, 0);
+      if (type !== "orthographic") {
+        expect(pt).not.toBeNull();
+      }
+      const d = geoPath(WORLD_REGIONS_GEOJSON.features[0]!.geometry, proj);
+      expect(d.length).toBeGreaterThan(0);
+    }
+    const [lon, lat] = geoCentroid(WORLD_REGIONS_GEOJSON.features[2]!.geometry);
+    expect(Number.isFinite(lon)).toBe(true);
+    expect(Number.isFinite(lat)).toBe(true);
+  });
+
+  it("computes financial indicators, Heikin-Ashi, Kagi, Renko, P&F, and percent normalization", () => {
+    const closes = [100, 102, 101, 105, 108, 104, 110, 115, 112, 118, 122, 120, 126, 130, 128];
+    const bars = closes.map((c, i) => ({
+      open: i === 0 ? c - 1 : closes[i - 1]!,
+      high: c + 2,
+      low: c - 2,
+      close: c,
+      volume: 1000 + i * 50
+    }));
+
+    const sma = computeSMA(closes, 5);
+    expect(sma[0]).toBeNull();
+    expect(sma[4]).toBeCloseTo((100 + 102 + 101 + 105 + 108) / 5, 4);
+
+    const ema = computeEMA(closes, 5);
+    expect(ema[4]).not.toBeNull();
+    expect(ema[14]).toBeGreaterThan(100);
+
+    const bb = computeBollingerBands(closes, 5, 2);
+    expect(bb[4]?.upper).toBeGreaterThan(bb[4]?.middle ?? 0);
+    expect(bb[4]?.lower).toBeLessThan(bb[4]?.middle ?? 0);
+
+    const rsi = computeRSI(closes, 6);
+    expect(rsi[6]).toBeGreaterThanOrEqual(0);
+    expect(rsi[6]).toBeLessThanOrEqual(100);
+
+    const macd = computeMACD(closes, 3, 6, 3);
+    expect(macd.some((m) => m.macd !== null && m.signal !== null)).toBe(true);
+
+    const vwap = computeVWAP(bars);
+    expect(vwap[0]).toBeCloseTo((bars[0]!.high + bars[0]!.low + bars[0]!.close) / 3, 4);
+
+    const ha = computeHeikinAshi(bars);
+    expect(ha.length).toBe(bars.length);
+    expect(ha[0]!.close).toBeCloseTo((bars[0]!.open + bars[0]!.high + bars[0]!.low + bars[0]!.close) / 4, 4);
+
+    const kagi = computeKagi(closes, 0.02);
+    expect(kagi.length).toBeGreaterThanOrEqual(2);
+
+    const renko = computeRenko(closes, 4);
+    expect(renko.length).toBeGreaterThan(0);
+
+    const pnf = computePointAndFigure(closes, 4, 2);
+    expect(pnf.length).toBeGreaterThan(0);
+
+    const pct = normalizePercentChange([100, 125, 80]);
+    expect(pct).toEqual([0, 25, -20]);
+  });
+
+  it("computes force graph, packed bubbles, org chart, venn, word cloud, streamgraph, tilemap, and gantt layouts", () => {
+    const graph = computeForceGraphLayout(
+      [{ id: "a" }, { id: "b" }, { id: "c" }],
+      [{ source: "a", target: "b" }, { source: "b", target: "c" }],
+      400,
+      300
+    );
+    expect(graph.nodes.length).toBe(3);
+    expect(graph.links.length).toBe(2);
+
+    const bubbles = computePackedBubblesLayout(
+      [
+        { id: "x", label: "X", value: 40, group: "G1" },
+        { id: "y", label: "Y", value: 20, group: "G1" },
+        { id: "z", label: "Z", value: 30, group: "G2" }
+      ],
+      300,
+      300
+    );
+    expect(bubbles.every((b) => b.r > 0)).toBe(true);
+
+    const org = computeOrgChartLayout(
+      { id: "ceo", name: "CEO", children: [{ id: "cto", name: "CTO" }, { id: "cfo", name: "CFO" }] },
+      500,
+      300
+    );
+    expect(org.length).toBe(3);
+    expect(org[0]!.y).toBeLessThan(org[1]!.y);
+
+    const venn = computeVennLayout(
+      [
+        { sets: ["A"], value: 10 },
+        { sets: ["B"], value: 8 },
+        { sets: ["A", "B"], value: 3 }
+      ],
+      400,
+      300
+    );
+    expect(venn.circles.length).toBe(2);
+
+    const words = computeWordCloudLayout(
+      [{ text: "React", weight: 90 }, { text: "SVG", weight: 60 }, { text: "Chart", weight: 40 }],
+      400,
+      260
+    );
+    expect(words.length).toBe(3);
+
+    const stacks = computeStreamgraphStacks(
+      [{ a: 10, b: 20 }, { a: 15, b: 25 }],
+      ["a", "b"]
+    );
+    expect(stacks.length).toBe(2);
+    expect(stacks[0]!.points[0]!.y0).toBeCloseTo(-15, 4);
+
+    expect(computeTilemapCellPath(50, 50, 20, 20, "hexagon")).toContain("M");
+    expect(computeTilemapCellPath(50, 50, 20, 20, "diamond")).toContain("L");
+
+    const tasks = [
+      { id: "p1", name: "Phase 1", start: "2026-01-01", end: "2026-01-10" },
+      { id: "t1", name: "Design", start: "2026-01-01", end: "2026-01-05", parentId: "p1" },
+      { id: "t2", name: "Build", start: "2026-01-05", end: "2026-01-10", parentId: "p1", dependency: "t1" }
+    ];
+    expect(flattenGanttTasks(tasks).rows.length).toBe(3);
+    expect(flattenGanttTasks(tasks, new Set(["p1"])).rows.length).toBe(1);
   });
 });

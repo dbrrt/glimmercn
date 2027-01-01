@@ -703,6 +703,166 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "stock-equity-indicators",
+    wave: "Highcharts Stock",
+    category: "Statistical & Financial",
+    title: "Equity OHLC + SMA / Bollinger / RSI / MACD",
+    summary: "Interactive StockChart with range selector presets, overlay indicators, oscillator panes, flags, and navigator.",
+    spec: {
+      id: "stock-equity-indicators",
+      kind: "stock",
+      title: "ACME Equity Telemetry (Stock)",
+      height: 420,
+      data: Array.from({ length: 28 }, (_, i) => {
+        const base = 142 + Math.sin(i / 3.5) * 8 + i * 0.65;
+        return {
+          date: `2026-02-${String(i + 1).padStart(2, "0")}`,
+          open: Number((base - 1.1).toFixed(2)),
+          high: Number((base + 2.8).toFixed(2)),
+          low: Number((base - 2.4).toFixed(2)),
+          close: Number((base + (i % 2 === 0 ? 1.4 : -0.9)).toFixed(2)),
+          volume: 120_000 + i * 8_500
+        };
+      }),
+      x: { field: "date" },
+      y: { unit: "USD", format: "currency" },
+      indicators: ["sma", "bollinger", "rsi"],
+      stockFlags: [{ date: "2026-02-14", title: "Q4", text: "Earnings beat" }],
+      series: [
+        {
+          id: "price",
+          mark: "candlestick",
+          key: "close",
+          openKey: "open",
+          highKey: "high",
+          lowKey: "low",
+          closeKey: "close",
+          label: "ACME"
+        }
+      ]
+    }
+  },
+  {
+    id: "map-global-revenue",
+    wave: "Highcharts Maps",
+    category: "Hierarchical & Flow",
+    title: "Global Regional Revenue Choropleth",
+    summary: "Zero-dependency GeoJSON MapChart with naturalEarth projection, OKLCH choropleth ramp, and zoom controls.",
+    spec: {
+      id: "map-global-revenue",
+      kind: "map",
+      title: "Global Revenue by Region ($M)",
+      projection: "naturalEarth",
+      data: [
+        { code: "NA", value: 480 },
+        { code: "SA", value: 140 },
+        { code: "EU", value: 365 },
+        { code: "AF", value: 110 },
+        { code: "AS", value: 520 },
+        { code: "OC", value: 195 }
+      ],
+      x: { field: "code" },
+      series: [{ id: "value", mark: "choropleth", key: "value", label: "Revenue ($M)" }]
+    }
+  },
+  {
+    id: "gantt-launch-roadmap",
+    wave: "Highcharts Gantt",
+    category: "Hierarchical & Flow",
+    title: "Platform Launch Roadmap & Dependencies",
+    summary: "Expandable TreeGrid GanttChart with progress bars, dependency connectors, milestones, and Today marker.",
+    spec: {
+      id: "gantt-launch-roadmap",
+      kind: "gantt",
+      title: "Q1 Release Roadmap",
+      data: [],
+      ganttTasks: [
+        { id: "phase-core", name: "Core Platform", start: "2026-01-02", end: "2026-01-20", progress: 0.72 },
+        { id: "t-api", name: "Schema & Digest", start: "2026-01-02", end: "2026-01-09", progress: 1, parentId: "phase-core" },
+        { id: "t-ui", name: "SVG Renderers", start: "2026-01-09", end: "2026-01-18", progress: 0.65, parentId: "phase-core", dependency: "t-api" },
+        { id: "m-ga", name: "GA Release", start: "2026-01-20", end: "2026-01-20", milestone: true, dependency: "t-ui" }
+      ],
+      series: [{ id: "gantt", mark: "gantt", key: "progress", label: "Completion" }]
+    }
+  },
+  {
+    id: "streamgraph-workload",
+    wave: "Highcharts Core",
+    category: "Cartesian",
+    title: "Compute Workload Streamgraph",
+    summary: "Wiggle-baseline StreamgraphChart displaying multi-series workload ebb and flow.",
+    spec: {
+      id: "streamgraph-workload",
+      kind: "streamgraph",
+      title: "Cluster Compute Streamgraph",
+      data: [
+        { month: "Jan", inference: 28, training: 42, batch: 19 },
+        { month: "Feb", inference: 36, training: 38, batch: 24 },
+        { month: "Mar", inference: 48, training: 45, batch: 21 },
+        { month: "Apr", inference: 54, training: 34, batch: 29 },
+        { month: "May", inference: 68, training: 41, batch: 26 },
+        { month: "Jun", inference: 76, training: 52, batch: 31 }
+      ],
+      x: { field: "month" },
+      series: [
+        { id: "inference", mark: "streamgraph", key: "inference", label: "Inference" },
+        { id: "training", mark: "streamgraph", key: "training", label: "Training" },
+        { id: "batch", mark: "streamgraph", key: "batch", label: "Batch ETL" }
+      ]
+    }
+  },
+  {
+    id: "network-service-mesh",
+    wave: "Highcharts Core",
+    category: "Hierarchical & Flow",
+    title: "Force-Directed Service Dependency Graph",
+    summary: "Deterministic force-directed NetworkGraph with degree-scaled nodes and weighted links.",
+    spec: {
+      id: "network-service-mesh",
+      kind: "network",
+      title: "Microservice Topology",
+      data: [],
+      graph: {
+        nodes: [
+          { id: "edge", label: "Edge", group: "ingress", value: 12 },
+          { id: "auth", label: "Auth", group: "security", value: 8 },
+          { id: "api", label: "API", group: "core", value: 14 },
+          { id: "db", label: "Postgres", group: "data", value: 10 },
+          { id: "cache", label: "Redis", group: "data", value: 6 }
+        ],
+        links: [
+          { source: "edge", target: "auth", weight: 4 },
+          { source: "edge", target: "api", weight: 8 },
+          { source: "api", target: "auth", weight: 3 },
+          { source: "api", target: "db", weight: 7 },
+          { source: "api", target: "cache", weight: 5 }
+        ]
+      },
+      series: [{ id: "network", mark: "network", key: "value", label: "Connections" }]
+    }
+  },
+  {
+    id: "venn-feature-overlap",
+    wave: "Highcharts Core",
+    category: "Radial & Proportional",
+    title: "Customer Plan Feature Overlap Venn",
+    summary: "Proportional VennChart highlighting intersecting cohort adoption across product pillars.",
+    spec: {
+      id: "venn-feature-overlap",
+      kind: "venn",
+      title: "Cohort Adoption Overlap",
+      data: [],
+      vennSets: [
+        { sets: ["Charts"], value: 420, label: "Charts" },
+        { sets: ["Stock"], value: 260, label: "Stock" },
+        { sets: ["Maps"], value: 190, label: "Maps" },
+        { sets: ["Charts", "Stock"], value: 115 },
+        { sets: ["Charts", "Maps"], value: 85 }
+      ],
+      series: [{ id: "venn", mark: "venn", key: "value", label: "Accounts" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",

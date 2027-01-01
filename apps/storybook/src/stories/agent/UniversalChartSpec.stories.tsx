@@ -37,12 +37,13 @@ export const LivePartialJsonStreamingChart: Story = {
     const fullSpecJson = JSON.stringify(getPreviewFixture("area-stacked-cloud")!.spec, null, 2);
     const [cursor, setCursor] = useState(140);
 
+    const isComplete = cursor >= fullSpecJson.length;
+
     useEffect(() => {
-      const timer = window.setInterval(() => {
-        setCursor((prev) => (prev >= fullSpecJson.length ? 140 : prev + 32));
-      }, 80);
+      if (isComplete) return;
+      const timer = window.setInterval(() => setCursor((prev) => prev + 32), 80);
       return () => window.clearInterval(timer);
-    }, [fullSpecJson]);
+    }, [isComplete]);
 
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

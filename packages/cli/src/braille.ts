@@ -1,6 +1,16 @@
 import {
+  WORLD_REGIONS_GEOJSON,
   chordLayout,
+  computeForceGraphLayout,
+  computeOrgChartLayout,
+  computePackedBubblesLayout,
+  computeStreamgraphStacks,
+  computeVennLayout,
+  computeWordCloudLayout,
+  createGeoProjection,
+  flattenGanttTasks,
   formatValue,
+  geoCentroid,
   hierarchy,
   isFiniteNumber,
   kernelDensityEstimate,
@@ -165,8 +175,14 @@ export function renderBrailleChart<T = Record<string, unknown>>(
 
   const header = spec.title ? `  ${spec.title} [${spec.kind}]` : `  Glimmer Chart [${spec.kind}]`;
 
-  // Radial Pie / Donut / Sunburst
-  if (spec.kind === "pie" || spec.kind === "donut" || spec.kind === "sunburst") {
+  // Radial Pie / Donut / Sunburst / VariablePie / Pie3D
+  if (
+    spec.kind === "pie" ||
+    spec.kind === "donut" ||
+    spec.kind === "sunburst" ||
+    spec.kind === "variablePie" ||
+    spec.kind === "pie3d"
+  ) {
     const cx = w / 2;
     const cy = h / 2;
     const rOuter = Math.min(w, h) * 0.45;
@@ -663,7 +679,300 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
-  // Cartesian / Funnel / Heatmap / Bullet / Sparkline
+  // Highcharts Maps (Geo polygons + points/flows)
+  if (spec.kind === "map") {
+    const features =
+      spec.geoFeatures && spec.geoFeatures.length > 0
+        ? spec.geoFeatures
+        : WORLD_REGIONS_GEOJSON.features;
+    const projection = createGeoProjection(features, w, h, {
+      type: spec.projection ?? "naturalEarth",
+      padding: 2
+    });
+    for (const f of features) {
+      const rings =
+        f.geometry.type === "Polygon"
+          ? f.geometry.coordinates
+          : f.geometry.type === "MultiPolygon"
+            ? f.geometry.coordinates.flat()
+            : [];
+      for (const ring of rings) {
+        for (let i = 0; i < ring.length - 1; i++) {
+          const r0 = ring[i]!;
+          const r1 = ring[i + 1]!;
+          const p0 = projection.project(r0[0], r0[1]);
+          const p1 = projection.project(r1[0], r1[1]);
+          if (p0 && p1) canvas.drawLine(p0[0], p0[1], p1[0], p1[1]);
+        }
+      }
+    }
+    const centroidByCode = new Map<string, readonly [number, number]>();
+    for (const f of features) {
+      const c = geoCentroid(f.geometry);
+      const proj = projection.project(c[0], c[1]);
+      if (proj) {
+        if (f.id !== undefined) centroidByCode.set(String(f.id), proj);
+        if (typeof f.properties?.code === "string") centroidByCode.set(f.properties.code, proj);
+      }
+    }
+    for (const row of spec.data as readonly Record<string, unknown>[]) {
+      if (typeof row.lon === "number" && typeof row.lat === "number") {
+        const pt = projection.project(row.lon, row.lat);
+        if (pt) canvas.strokeCircle(pt[0], pt[1], 2.2);
+      } else if (typeof row.from === "string" && typeof row.to === "string") {
+        const a = centroidByCode.get(row.from);
+        const b = centroidByCode.get(row.to);
+        if (a && b) canvas.drawLine(a[0], a[1], b[0], b[1]);
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Regions: ${features.length} · Projection: ${spec.projection ?? "naturalEarth"}`
+    ].join("\n");
+  }
+
+  // Highcharts Gantt
+  if (spec.kind === "gantt") {
+    const tasks =
+      spec.ganttTasks && spec.ganttTasks.length > 0
+        ? spec.ganttTasks
+        : (spec.data as readonly Record<string, unknown>[]).map((r, i) => ({
+            id: String(r.id ?? `t-${i + 1}`),
+            name: String(r.name ?? `Task ${i + 1}`),
+            start: (r.start as string | number) ?? 0,
+            end: (r.end as string | number) ?? 1,
+            ...(typeof r.progress === "number" ? { progress: r.progress } : {}),
+            ...(typeof r.milestone === "boolean" ? { milestone: r.milestone } : {}),
+            ...(typeof r.parentId === "string" ? { parentId: r.parentId } : {})
+          }));
+    const flat = flattenGanttTasks(tasks);
+    if (flat.rows.length > 0) {
+      const spanMs = Math.max(1, flat.maxMs - flat.minMs);
+      const rowStep = h / Math.max(1, flat.rows.length);
+      for (let i = 0; i < flat.rows.length; i++) {
+        const r = flat.rows[i]!;
+        const x0 = ((r.startMs - flat.minMs) / spanMs) * (w - 4) + 2;
+        const x1 = Math.max(x0 + 2, ((r.endMs - flat.minMs) / spanMs) * (w - 4) + 2);
+        const yMid = (i + 0.5) * rowStep;
+        const barH = Math.max(1.5, rowStep * 0.55);
+        if (r.task.milestone) {
+          canvas.strokeCircle(x0, yMid, Math.max(1.5, barH * 0.5));
+        } else {
+          canvas.fillRect(x0, yMid - barH / 2, x1, yMid + barH / 2);
+        }
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Tasks: ${flat.rows.length}`
+    ].join("\n");
+  }
+
+  // Network / ArcDiagram
+  if ((spec.kind === "network" || spec.kind === "arcDiagram") && spec.graph) {
+    const { nodes, links } = spec.graph;
+    if (spec.kind === "arcDiagram") {
+      const yBase = h * 0.78;
+      const posMap = new Map<string, number>();
+      nodes.forEach((n, idx) => {
+        const xPos = 6 + (idx / Math.max(1, nodes.length - 1)) * (w - 12);
+        posMap.set(n.id, xPos);
+        canvas.strokeCircle(xPos, yBase, 2);
+      });
+      for (const l of links) {
+        const x1 = posMap.get(l.source);
+        const x2 = posMap.get(l.target);
+        if (x1 === undefined || x2 === undefined) continue;
+        const midX = (x1 + x2) / 2;
+        const arcH = Math.min(yBase - 2, Math.abs(x2 - x1) * 0.45);
+        canvas.drawLine(x1, yBase, midX, yBase - arcH);
+        canvas.drawLine(midX, yBase - arcH, x2, yBase);
+      }
+    } else {
+      const layout = computeForceGraphLayout(nodes, links, w, h, 80);
+      for (const l of layout.links) {
+        canvas.drawLine(l.x1, l.y1, l.x2, l.y2);
+      }
+      for (const n of layout.nodes) {
+        canvas.strokeCircle(n.x, n.y, Math.max(2, Math.min(5, n.radius * 0.25)));
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Nodes: ${nodes.length} · Links: ${links.length}`
+    ].join("\n");
+  }
+
+  // Organization Chart
+  if (spec.kind === "organization" && spec.orgRoot) {
+    const orgNodes = computeOrgChartLayout(spec.orgRoot, w, h);
+    const byId = new Map(orgNodes.map((n) => [n.id, n]));
+    for (const n of orgNodes) {
+      const cx = n.x + n.width / 2;
+      const cy = n.y + n.height / 2;
+      canvas.strokeRect(
+        Math.max(0, cx - 5),
+        Math.max(0, cy - 2),
+        Math.min(w, cx + 5),
+        Math.min(h, cy + 2)
+      );
+      if (n.parentId) {
+        const p = byId.get(n.parentId);
+        if (p) {
+          canvas.drawLine(p.x + p.width / 2, p.y + p.height / 2 + 2, cx, cy - 2);
+        }
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Org nodes: ${orgNodes.length}`
+    ].join("\n");
+  }
+
+  // Venn Diagram
+  if (spec.kind === "venn" && spec.vennSets && spec.vennSets.length > 0) {
+    const layout = computeVennLayout(spec.vennSets, w, h);
+    for (const c of layout.circles) {
+      canvas.strokeCircle(c.cx, c.cy, Math.max(3, c.r));
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Sets: ${layout.circles.map((c) => c.label).join(", ")}`
+    ].join("\n");
+  }
+
+  // Packed Bubble & Word Cloud
+  if (spec.kind === "packedBubble" && spec.data.length > 0) {
+    const key = spec.series[0]?.key ?? "value";
+    const items = spec.data.map((r, i) => ({
+      id: String(i),
+      label: readX(r, spec.x?.field, i),
+      value: Math.max(1, readNum(r, key, i) ?? 1)
+    }));
+    const bubbles = computePackedBubblesLayout(items, w, h);
+    for (const b of bubbles) {
+      canvas.strokeCircle(b.x, b.y, Math.max(2, b.r * 0.65));
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Bubbles: ${bubbles.length}`
+    ].join("\n");
+  }
+
+  if (spec.kind === "wordCloud" && spec.data.length > 0) {
+    const key = spec.series[0]?.key ?? "weight";
+    const words = spec.data.map((r, i) => ({
+      text: readX(r, spec.x?.field ?? "text", i),
+      weight: Math.max(1, readNum(r, key, i) ?? 1)
+    }));
+    const placed = computeWordCloudLayout(words, w, h);
+    for (const pw of placed) {
+      canvas.strokeRect(
+        Math.max(0, pw.x - Math.min(10, pw.boxWidth * 0.15)),
+        Math.max(0, pw.y - 2),
+        Math.min(w, pw.x + Math.min(10, pw.boxWidth * 0.15)),
+        Math.min(h, pw.y + 2)
+      );
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Top terms: ${placed.slice(0, 5).map((p) => p.text).join(", ")}`
+    ].join("\n");
+  }
+
+  // Pyramid
+  if (spec.kind === "pyramid" && spec.data.length > 0) {
+    const key = spec.series[0]?.key ?? "value";
+    const vals = spec.data.map((r, i) => Math.max(0, readNum(r, key, i) ?? 0));
+    const maxV = Math.max(1, ...vals);
+    const rowH = h / Math.max(1, vals.length);
+    for (let i = 0; i < vals.length; i++) {
+      const halfW = ((vals[i] ?? 0) / maxV) * (w * 0.45);
+      const y0 = i * rowH + 1;
+      const y1 = Math.max(y0 + 1, (i + 1) * rowH - 1);
+      canvas.fillRect(w / 2 - halfW, y0, w / 2 + halfW, y1);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Stages: ${vals.length}`
+    ].join("\n");
+  }
+
+  // Streamgraph
+  if (spec.kind === "streamgraph" && spec.data.length > 0 && spec.series.length > 0) {
+    const keys = spec.series.map((s, idx) =>
+      typeof s.key === "string" ? s.key : (s.id ?? `s${idx}`)
+    );
+    const layers = computeStreamgraphStacks(
+      spec.data as readonly Record<string, unknown>[],
+      keys
+    );
+    let minS = Infinity;
+    let maxS = -Infinity;
+    for (const l of layers) {
+      for (const p of l.points) {
+        if (p.y0 < minS) minS = p.y0;
+        if (p.y1 > maxS) maxS = p.y1;
+      }
+    }
+    if (!Number.isFinite(minS) || !Number.isFinite(maxS) || minS === maxS) {
+      minS = 0;
+      maxS = 1;
+    }
+    const nPts = spec.data.length;
+    for (const l of layers) {
+      for (let i = 0; i < nPts - 1; i++) {
+        const p0 = l.points[i]!;
+        const p1 = l.points[i + 1]!;
+        const x0 = (i / Math.max(1, nPts - 1)) * w;
+        const x1 = ((i + 1) / Math.max(1, nPts - 1)) * w;
+        canvas.drawLine(x0, h - ((p0.y1 - minS) / (maxS - minS)) * h, x1, h - ((p1.y1 - minS) / (maxS - minS)) * h);
+        canvas.drawLine(x0, h - ((p0.y0 - minS) / (maxS - minS)) * h, x1, h - ((p1.y0 - minS) / (maxS - minS)) * h);
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Stream layers: ${layers.map((l) => l.key).join(", ")}`
+    ].join("\n");
+  }
+
+  // Cartesian / Funnel / Heatmap / Bullet / Sparkline / Stock / Core Cartesian
   const n = spec.data.length;
   if (n === 0) {
     const emptyLines = canvas.toLines().map((l) => `       │${l}│`);
@@ -710,12 +1019,34 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     }
   } else {
     for (const s of spec.series) {
-      if (s.mark === "bar" || s.mark === "area" || s.mark === "bullet" || s.mark === "lollipop") pushY(0);
+      if (
+        s.mark === "bar" ||
+        s.mark === "area" ||
+        s.mark === "bullet" ||
+        s.mark === "lollipop" ||
+        spec.kind === "bar3d" ||
+        spec.kind === "pareto" ||
+        spec.kind === "variwide" ||
+        spec.kind === "marimekko"
+      ) {
+        pushY(0);
+      }
       for (let i = 0; i < n; i++) {
         const row = spec.data[i]!;
-        if (s.mark === "candlestick" || spec.kind === "candlestick") {
+        if (
+          s.mark === "candlestick" ||
+          s.mark === "ohlc" ||
+          s.mark === "hollowCandlestick" ||
+          s.mark === "heikinAshi" ||
+          spec.kind === "candlestick" ||
+          spec.kind === "stock"
+        ) {
           pushY(readNum(row, (s.highKey ?? "high") as SeriesEncoding<T>["key"], i));
           pushY(readNum(row, (s.lowKey ?? "low") as SeriesEncoding<T>["key"], i));
+          pushY(readNum(row, s.key, i));
+        } else if (spec.kind === "rangeArea" || spec.kind === "columnRange") {
+          pushY(readNum(row, (s.y0Key ?? s.lowKey ?? "low") as SeriesEncoding<T>["key"], i));
+          pushY(readNum(row, (s.highKey ?? s.key) as SeriesEncoding<T>["key"], i));
         } else {
           pushY(readNum(row, s.key, i));
         }
@@ -753,9 +1084,19 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     spec.series.forEach((s, sIdx) => {
       const seriesKeyId = s.id ?? (typeof s.key === "string" ? s.key : `s${sIdx}`);
 
-      if (s.mark === "candlestick" || spec.kind === "candlestick") {
+      if (
+        s.mark === "candlestick" ||
+        s.mark === "ohlc" ||
+        s.mark === "hollowCandlestick" ||
+        s.mark === "heikinAshi" ||
+        spec.kind === "candlestick" ||
+        (spec.kind === "stock" &&
+          s.mark !== "line" &&
+          s.mark !== "area")
+      ) {
         const step = w / Math.max(1, n);
         const bw = Math.max(2, step * 0.5);
+        let drewAnyCandle = false;
         for (let i = 0; i < n; i++) {
           const row = spec.data[i]!;
           const open = readNum(row, (s.openKey ?? "open") as SeriesEncoding<T>["key"], i);
@@ -763,14 +1104,41 @@ export function renderBrailleChart<T = Record<string, unknown>>(
           const low = readNum(row, (s.lowKey ?? "low") as SeriesEncoding<T>["key"], i);
           const close = readNum(row, (s.closeKey ?? s.key) as SeriesEncoding<T>["key"], i);
           if (open === null || high === null || low === null || close === null) continue;
+          drewAnyCandle = true;
           const cx = (i + 0.5) * step;
           canvas.drawLine(cx, mapY(high), cx, mapY(low));
           canvas.fillRect(cx - bw / 2, mapY(open), cx + bw / 2, mapY(close));
         }
+        if (drewAnyCandle) return;
+      }
+
+      if (spec.kind === "columnRange" || spec.kind === "rangeArea") {
+        const step = w / Math.max(1, n);
+        const bw = Math.max(2, step * 0.6);
+        for (let i = 0; i < n; i++) {
+          const row = spec.data[i]!;
+          const lo = readNum(row, (s.y0Key ?? s.lowKey ?? "low") as SeriesEncoding<T>["key"], i);
+          const hi = readNum(row, (s.highKey ?? s.key) as SeriesEncoding<T>["key"], i);
+          if (lo === null || hi === null) continue;
+          if (spec.kind === "columnRange") {
+            const cx = (i + 0.5) * step;
+            canvas.fillRect(cx - bw / 2, mapY(lo), cx + bw / 2, mapY(hi));
+          } else {
+            const px = mapX(i);
+            canvas.drawLine(px, mapY(lo), px, mapY(hi));
+            if (i < n - 1) {
+              const next = spec.data[i + 1]!;
+              const nLo = readNum(next, (s.y0Key ?? s.lowKey ?? "low") as SeriesEncoding<T>["key"], i + 1);
+              const nHi = readNum(next, (s.highKey ?? s.key) as SeriesEncoding<T>["key"], i + 1);
+              if (nLo !== null) canvas.drawLine(px, mapY(lo), mapX(i + 1), mapY(nLo));
+              if (nHi !== null) canvas.drawLine(px, mapY(hi), mapX(i + 1), mapY(nHi));
+            }
+          }
+        }
         return;
       }
 
-      if (s.mark === "bar" || s.mark === "funnel" || s.mark === "bullet") {
+      if (s.mark === "bar" || s.mark === "funnel" || s.mark === "bullet" || spec.kind === "bar3d" || spec.kind === "variwide" || spec.kind === "pareto") {
         const bIdx = barSeries.indexOf(s);
         const bandStep = w / Math.max(1, n);
         const groupW = bandStep * 0.76;

@@ -30,7 +30,42 @@ import {
   XAxis,
   YAxis,
   createTypedChart,
-  extractChartSpec
+  extractChartSpec,
+  StreamgraphChart,
+  RangeAreaChart,
+  ColumnRangeChart,
+  ParetoChart,
+  VariwideChart,
+  MarimekkoChart,
+  WindbarbChart,
+  VectorChart,
+  ParallelCoordinatesChart,
+  TilemapChart,
+  TimelineChart,
+  Bar3DChart,
+  PyramidChart,
+  VariablePieChart,
+  Pie3DChart,
+  VennChart,
+  WordCloudChart,
+  PictorialChart,
+  PackedBubbleChart,
+  NetworkGraph,
+  OrganizationChart,
+  ArcDiagramChart,
+  DependencyWheelChart,
+  DrilldownChart,
+  StockChart,
+  OhlcChart,
+  HeikinAshiChart,
+  KagiChart,
+  RenkoChart,
+  MapChart,
+  GanttChart,
+  FunnelChart,
+  RadialBarChart,
+  KpiCard,
+  DataGrid
 } from "@glimmercn/react";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
@@ -378,5 +413,358 @@ describe("@glimmercn/react", () => {
     expect(typeof TreemapChart).toBe("function");
     expect(typeof SankeyChart).toBe("function");
     expect(typeof BulletChart).toBe("function");
+  });
+
+  it("streams a stacked chart without regressing or flashing errors between chunks", () => {
+    const json = JSON.stringify(getPreviewFixture("area-stacked-cloud")!.spec, null, 2);
+    const view = render(<StreamingChart partialJson="{" width={480} height={240} />);
+    let drawnSeries = 0;
+    let rows = 0;
+    for (let end = 2; end <= json.length; end += 3) {
+      view.rerender(<StreamingChart partialJson={json.slice(0, end)} width={480} height={240} />);
+      const script = view.container.querySelector("script[data-glimmer-digest]")!;
+      const digest = JSON.parse(script.textContent!) as ChartDigest;
+      expect(digest.diagnostics.filter((d) => d.severity === "error"), `prefix ${end}`).toEqual([]);
+      if (digest.status === "empty") {
+        expect(drawnSeries, `prefix ${end}`).toBe(0);
+        continue;
+      }
+      expect(digest.series.length).toBeGreaterThanOrEqual(drawnSeries);
+      drawnSeries = digest.series.length;
+      const count = digest.series[0]?.count ?? 0;
+      expect(count).toBeGreaterThanOrEqual(rows);
+      rows = count;
+    }
+    view.rerender(<StreamingChart partialJson={json} width={480} height={240} />);
+    expect(view.container.querySelector("[data-glimmer-streaming='complete']")).not.toBeNull();
+  });
+
+  it("renders all Highcharts Core parity charts directly and via <Chart spec>", () => {
+    const cartesianSamples = [
+      <StreamgraphChart key="sg" data={[{ month: "Jan", a: 10, b: 20 }, { month: "Feb", a: 18, b: 14 }]} />,
+      <RangeAreaChart key="ra" data={[{ x: "Jan", low: 10, high: 25 }, { x: "Feb", low: 14, high: 30 }]} />,
+      <ColumnRangeChart key="cr" data={[{ x: "Jan", low: 5, high: 18 }, { x: "Feb", low: 8, high: 22 }]} />,
+      <ParetoChart key="pa" data={[{ reason: "Bug", count: 50 }, { reason: "UX", count: 30 }, { reason: "Perf", count: 20 }]} />,
+      <VariwideChart key="vw" data={[{ country: "US", value: 80, width: 40 }, { country: "EU", value: 65, width: 35 }]} />,
+      <MarimekkoChart key="mk" data={[{ seg: "SMB", a: 40, b: 60 }, { seg: "Ent", a: 70, b: 30 }]} />,
+      <WindbarbChart key="wb" data={[{ time: "09:00", speed: 15, direction: 90 }, { time: "12:00", speed: 25, direction: 180 }]} />,
+      <VectorChart key="vc" data={[{ x: 1, y: 2, length: 5, direction: 45 }, { x: 3, y: 4, length: 8, direction: 135 }]} />,
+      <ParallelCoordinatesChart key="pc" data={[{ hp: 120, mpg: 30, weight: 2800 }, { hp: 240, mpg: 20, weight: 3600 }]} />,
+      <TilemapChart key="tm" data={[{ x: 0, y: 0, value: 12, label: "A1" }, { x: 1, y: 0, value: 42, label: "B1" }]} />,
+      <TimelineChart key="tl" data={[{ date: "2026-01", label: "Alpha" }, { date: "2026-03", label: "Beta" }]} />,
+      <Bar3DChart key="b3" data={[{ cat: "Q1", value: 40 }, { cat: "Q2", value: 65 }]} />,
+      <PyramidChart key="py" data={[{ name: "Leads", value: 100 }, { name: "Sales", value: 30 }]} />,
+      <VariablePieChart key="vp" data={[{ name: "North", value: 40, size: 80 }, { name: "South", value: 60, size: 30 }]} />,
+      <Pie3DChart key="p3" data={[{ name: "A", value: 60 }, { name: "B", value: 40 }]} />,
+      <VennChart key="vn" sets={[{ sets: ["A"], value: 12 }, { sets: ["B"], value: 9 }, { sets: ["A", "B"], value: 4 }]} />,
+      <WordCloudChart key="wc" data={[{ text: "Glimmer", weight: 90 }, { text: "Charts", weight: 70 }]} />,
+      <PictorialChart key="pi" data={[{ name: "Desktop", value: 72 }, { name: "Mobile", value: 48 }]} />,
+      <PackedBubbleChart key="pb" data={[{ name: "Alpha", value: 50, group: "G1" }, { name: "Beta", value: 30, group: "G2" }]} />,
+      <NetworkGraph key="ng" nodes={[{ id: "n1" }, { id: "n2" }]} links={[{ source: "n1", target: "n2" }]} />,
+      <OrganizationChart key="og" root={{ id: "ceo", name: "CEO", children: [{ id: "eng", name: "VP Eng" }] }} />,
+      <ArcDiagramChart key="ad" nodes={[{ id: "a" }, { id: "b" }]} links={[{ source: "a", target: "b", weight: 5 }]} />,
+      <DependencyWheelChart key="dw" matrix={[[0, 10], [8, 0]]} names={["A", "B"]} />
+    ];
+
+    for (const el of cartesianSamples) {
+      const view = render(el);
+      expect(view.container.querySelector("[data-glimmer-chart]")).not.toBeNull();
+      expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+      cleanup();
+    }
+
+    const drill = render(
+      <DrilldownChart
+        spec={{
+          kind: "cartesian",
+          title: "Sales",
+          data: [{ cat: "North", value: 100 }],
+          x: { field: "cat" },
+          series: [{ id: "value", mark: "bar", key: "value" }],
+          drilldown: { North: { title: "North Cities", data: [{ cat: "NYC", value: 60 }] } }
+        }}
+      />
+    );
+    expect(drill.container.querySelector("[data-glimmer-role='drilldown-container']")).not.toBeNull();
+    fireEvent.click(drill.getByRole("button", { name: "North" }));
+    expect(drill.container.textContent).toContain("North Cities");
+    cleanup();
+
+    // Spec dispatch check for new Core kinds
+    const streamViaSpec = render(
+      <Chart
+        spec={{
+          kind: "streamgraph",
+          data: [{ x: "Jan", a: 10, b: 15 }, { x: "Feb", a: 20, b: 25 }],
+          x: { field: "x" },
+          series: [{ id: "a", mark: "streamgraph", key: "a" }, { id: "b", mark: "streamgraph", key: "b" }]
+        }}
+      />
+    );
+    expect(streamViaSpec.container.querySelector("[data-glimmer-kind='streamgraph']")).not.toBeNull();
+  });
+
+  it("renders StockChart with indicators, flags, range presets, percent compare, and series modes", () => {
+    const ohlc = Array.from({ length: 30 }, (_, i) => ({
+      date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      open: 100 + i,
+      high: 104 + i,
+      low: 98 + i,
+      close: 102 + i,
+      volume: 1000 + i * 25
+    }));
+
+    const view = render(
+      <StockChart
+        title="ACME"
+        data={ohlc}
+        indicators={["sma", "ema", "bollinger", "vwap", "rsi", "macd"]}
+        stockFlags={[{ date: "2026-01-15", title: "E", text: "Earnings" }]}
+      />
+    );
+
+    expect(view.container.querySelector("[data-glimmer-kind='stock']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-indicator='sma']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-indicator='rsi']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-indicator='macd']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-role='stock-flag']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-role='stock-navigator']")).not.toBeNull();
+
+    // Switch range preset & % compare & modes
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-range='1M']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-compare='true']")!);
+    expect(view.container.textContent).toContain("%");
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-compare='true']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='heikinAshi']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='kagi']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='renko']")!);
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='pointAndFigure']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(0);
+  });
+
+  it("renders MapChart (choropleth, mappoint, flowmap) and handles zoom controls", () => {
+    const view = render(
+      <MapChart
+        title="Global Revenue"
+        data={[
+          { code: "NA", value: 420 },
+          { code: "EU", value: 310 },
+          { code: "AS", value: 510 }
+        ]}
+      />
+    );
+
+    expect(view.container.querySelector("[data-glimmer-kind='map']")).not.toBeNull();
+    expect(view.container.querySelectorAll("[data-glimmer-region]").length).toBe(6);
+    expect(view.container.querySelector("[data-glimmer-role='map-legend']")).not.toBeNull();
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-map-zoom='in']")!);
+    expect(view.container.textContent).toContain("135%");
+    fireEvent.click(view.container.querySelector("[data-glimmer-map-zoom='reset']")!);
+    expect(view.container.textContent).toContain("100%");
+    cleanup();
+
+    const flowView = render(
+      <Chart
+        spec={{
+          kind: "map",
+          data: [
+            { from: "NA", to: "EU", value: 80 },
+            { lon: -74, lat: 40.7, name: "NYC", value: 90 }
+          ],
+          series: [{ id: "value", mark: "flowmap", key: "value" }]
+        }}
+      />
+    );
+    expect(flowView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBeGreaterThan(6);
+  });
+
+  it("renders GanttChart with TreeGrid collapse, milestones, dependencies, and today marker", () => {
+    const view = render(
+      <GanttChart
+        title="Launch Plan"
+        todayMarker="2026-01-06"
+        tasks={[
+          { id: "phase1", name: "Engineering", start: "2026-01-01", end: "2026-01-12", progress: 0.6 },
+          { id: "t1", name: "API", start: "2026-01-01", end: "2026-01-05", progress: 1, parentId: "phase1" },
+          { id: "t2", name: "UI", start: "2026-01-05", end: "2026-01-10", progress: 0.5, parentId: "phase1", dependency: "t1" },
+          { id: "m1", name: "GA", start: "2026-01-12", end: "2026-01-12", milestone: true, dependency: "t2" }
+        ]}
+      />
+    );
+
+    expect(view.container.querySelector("[data-glimmer-kind='gantt']")).not.toBeNull();
+    expect(view.container.querySelectorAll("[data-glimmer-role='gantt-row']").length).toBe(4);
+    expect(view.container.querySelectorAll("[data-glimmer-role='gantt-dependency']").length).toBe(2);
+    expect(view.container.querySelector("[data-glimmer-role='gantt-today']")).not.toBeNull();
+
+    // Collapse parent row hides children
+    fireEvent.click(view.container.querySelector("[data-glimmer-gantt-toggle='phase1']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='gantt-row']").length).toBe(2);
+  });
+
+  it("renders KpiCard and DataGrid with search, sort, pagination, and row selection", () => {
+    const kpi = render(
+      <KpiCard
+        title="ARR"
+        value={1_450_000}
+        format="currency-compact"
+        delta={14.2}
+        target={2_000_000}
+        sparklineData={[100, 120, 135, 145]}
+      />
+    );
+    expect(kpi.container.querySelector("[data-glimmer-role='kpi-value']")?.textContent).toContain("1.45M");
+    expect(kpi.container.querySelector("[data-glimmer-role='kpi-delta']")?.textContent).toContain("14.2%");
+    expect(kpi.container.querySelector("[data-glimmer-role='kpi-target-bar']")).not.toBeNull();
+    expect(kpi.container.querySelector("[data-glimmer-role='kpi-sparkline']")).not.toBeNull();
+    cleanup();
+
+    const clicked: string[] = [];
+    const grid = render(
+      <DataGrid
+        title="Accounts"
+        pageSize={2}
+        data={[
+          { account: "Beta Corp", arr: 50_000, trend: [10, 12, 15] },
+          { account: "Alpha Inc", arr: 120_000, trend: [20, 25, 30] },
+          { account: "Gamma LLC", arr: 80_000, trend: [15, 14, 18] }
+        ]}
+        columns={[
+          { key: "account", header: "Account" },
+          { key: "arr", header: "ARR", align: "right", cellType: "bar", format: "currency-compact" },
+          { key: "trend", header: "Trend", cellType: "sparkline" }
+        ]}
+        onRowClick={(row) => clicked.push(row.account)}
+      />
+    );
+
+    expect(grid.container.querySelectorAll("[data-glimmer-grid-row]").length).toBe(2);
+    fireEvent.click(grid.container.querySelector("[data-glimmer-grid-sort='account']")!);
+    const firstRowText = grid.container.querySelector("[data-glimmer-grid-row]")?.textContent ?? "";
+    expect(firstRowText).toContain("Alpha Inc");
+
+    fireEvent.click(grid.container.querySelector("[data-glimmer-grid-row]")!);
+    expect(clicked).toEqual(["Alpha Inc"]);
+
+    fireEvent.click(grid.container.querySelector("[data-glimmer-grid-page='next']")!);
+    expect(grid.container.querySelectorAll("[data-glimmer-grid-row]").length).toBe(1);
+
+    fireEvent.change(grid.container.querySelector("[data-glimmer-grid-search='true']")!, {
+      target: { value: "Gamma" }
+    });
+    expect(grid.container.querySelectorAll("[data-glimmer-grid-row]").length).toBe(1);
+    expect(grid.container.textContent).toContain("Gamma LLC");
+  });
+
+  it("extracts ChartSpec cleanly from Core, Stock, Maps, and Gantt TSX components", () => {
+    const ohlc = [
+      { date: "2026-01-01", open: 100, high: 106, low: 98, close: 104 },
+      { date: "2026-01-02", open: 104, high: 110, low: 101, close: 108 }
+    ];
+
+    const stockSpec = extractChartSpec(
+      <StockChart
+        id="stock-extract"
+        title="ACME Equity"
+        data={ohlc}
+        indicators={["sma", "rsi"]}
+        stockFlags={[{ date: "2026-01-02", title: "E", text: "Earnings" }]}
+      />
+    );
+    expect(stockSpec?.kind).toBe("stock");
+    expect(stockSpec?.series[0]?.mark).toBe("candlestick");
+    expect(stockSpec?.indicators).toEqual(["sma", "rsi"]);
+    expect(stockSpec?.stockFlags?.length).toBe(1);
+
+    expect(extractChartSpec(<OhlcChart data={ohlc} />)?.series[0]?.mark).toBe("ohlc");
+    expect(extractChartSpec(<HeikinAshiChart data={ohlc} />)?.series[0]?.mark).toBe("heikinAshi");
+    expect(extractChartSpec(<KagiChart data={ohlc} />)?.series[0]?.mark).toBe("kagi");
+    expect(extractChartSpec(<RenkoChart data={ohlc} />)?.series[0]?.mark).toBe("renko");
+
+    const mapSpec = extractChartSpec(
+      <MapChart
+        title="World Revenue"
+        projection="mercator"
+        mode="choropleth"
+        joinBy="code"
+        valueField="revenue"
+        data={[{ code: "NA", revenue: 500 }]}
+      />
+    );
+    expect(mapSpec?.kind).toBe("map");
+    expect(mapSpec?.projection).toBe("mercator");
+    expect(mapSpec?.x?.field).toBe("code");
+    expect(mapSpec?.series[0]?.key).toBe("revenue");
+
+    const ganttSpec = extractChartSpec(
+      <GanttChart
+        title="Roadmap"
+        tasks={[{ id: "t1", name: "Build", start: "2026-01-01", end: "2026-01-05", progress: 0.5 }]}
+      />
+    );
+    expect(ganttSpec?.kind).toBe("gantt");
+    expect(ganttSpec?.ganttTasks?.length).toBe(1);
+
+    expect(
+      extractChartSpec(
+        <VennChart sets={[{ sets: ["A"], value: 10 }, { sets: ["B"], value: 8 }, { sets: ["A", "B"], value: 3 }]} />
+      )?.kind
+    ).toBe("venn");
+    expect(
+      extractChartSpec(<NetworkGraph nodes={[{ id: "a" }, { id: "b" }]} links={[{ source: "a", target: "b" }]} />)
+        ?.kind
+    ).toBe("network");
+    expect(
+      extractChartSpec(<ArcDiagramChart nodes={[{ id: "a" }, { id: "b" }]} links={[{ source: "a", target: "b", weight: 4 }]} />)
+        ?.kind
+    ).toBe("arcDiagram");
+    expect(
+      extractChartSpec(<OrganizationChart root={{ id: "ceo", name: "CEO", children: [{ id: "vp", name: "VP" }] }} />)
+        ?.kind
+    ).toBe("organization");
+
+    expect(extractChartSpec(<RadarChart data={[{ metric: "Speed", value: 90 }]} />)?.kind).toBe("radar");
+    expect(extractChartSpec(<RadialBarChart data={[{ name: "SLA", value: 95 }]} />)?.kind).toBe("radialBar");
+    expect(extractChartSpec(<FunnelChart data={[{ name: "Leads", value: 100 }]} />)?.kind).toBe("funnel");
+
+    expect(
+      extractChartSpec(
+        <StreamgraphChart
+          data={[{ x: "Jan", a: 10, b: 20 }]}
+          xField="x"
+          seriesFields={["a", "b"]}
+        />
+      )?.kind
+    ).toBe("streamgraph");
+    expect(
+      extractChartSpec(<RangeAreaChart data={[{ x: "Jan", low: 5, high: 15 }]} xField="x" lowField="low" highField="high" />)
+        ?.series[0]?.y0Key
+    ).toBe("low");
+    expect(extractChartSpec(<ColumnRangeChart data={[{ x: "Jan", low: 2, high: 8 }]} />)?.kind).toBe("columnRange");
+    expect(extractChartSpec(<ParetoChart data={[{ reason: "Bug", count: 12 }]} />)?.kind).toBe("pareto");
+    expect(extractChartSpec(<VariwideChart data={[{ c: "US", v: 10, w: 5 }]} />)?.kind).toBe("variwide");
+    expect(extractChartSpec(<MarimekkoChart data={[{ seg: "SMB", a: 40, b: 60 }]} />)?.kind).toBe("marimekko");
+    expect(extractChartSpec(<WindbarbChart data={[{ t: "12:00", speed: 12, direction: 90 }]} />)?.kind).toBe("windbarb");
+    expect(extractChartSpec(<VectorChart data={[{ x: 1, y: 2, length: 4, direction: 45 }]} />)?.kind).toBe("vector");
+    expect(extractChartSpec(<ParallelCoordinatesChart data={[{ a: 1, b: 2 }]} />)?.kind).toBe("parallelCoordinates");
+    expect(extractChartSpec(<TilemapChart data={[{ x: 0, y: 0, value: 10 }]} />)?.kind).toBe("tilemap");
+    expect(extractChartSpec(<TimelineChart data={[{ date: "2026-01", label: "Launch" }]} />)?.kind).toBe("timeline");
+    expect(extractChartSpec(<Bar3DChart data={[{ cat: "Q1", value: 40 }]} />)?.kind).toBe("bar3d");
+    expect(extractChartSpec(<PyramidChart data={[{ name: "Top", value: 20 }]} />)?.kind).toBe("pyramid");
+    expect(extractChartSpec(<VariablePieChart data={[{ name: "A", value: 50, size: 20 }]} />)?.kind).toBe("variablePie");
+    expect(extractChartSpec(<Pie3DChart data={[{ name: "A", value: 50 }]} />)?.kind).toBe("pie3d");
+    expect(extractChartSpec(<WordCloudChart data={[{ text: "AI", weight: 80 }]} />)?.kind).toBe("wordCloud");
+    expect(extractChartSpec(<PictorialChart data={[{ name: "Users", value: 75 }]} />)?.kind).toBe("pictorial");
+    expect(extractChartSpec(<PackedBubbleChart data={[{ name: "Core", value: 40 }]} />)?.kind).toBe("packedBubble");
+
+    const drillSpec = {
+      kind: "cartesian" as const,
+      title: "Sales",
+      data: [{ cat: "North", value: 100 }],
+      x: { field: "cat" },
+      series: [{ id: "value", mark: "bar" as const, key: "value" }]
+    };
+    expect(extractChartSpec(<DrilldownChart spec={drillSpec} />)).toEqual(drillSpec);
   });
 });

@@ -70,6 +70,19 @@ describe("@glimmercn/digest", () => {
     expect(streamRes.spec?.data?.length).toBe(2);
   });
 
+  it("keeps every streamed prefix parseable and never reports a half-written number", () => {
+    const json = JSON.stringify(getPreviewFixture("area-stacked-cloud")!.spec, null, 2);
+    let rows = 0;
+    for (let end = 1; end <= json.length; end++) {
+      const { spec } = parseStreamingChartSpec(json.slice(0, end));
+      expect(spec, `prefix ${end}`).not.toBeNull();
+      expect(spec!.data?.length ?? 0).toBeGreaterThanOrEqual(rows);
+      rows = spec!.data?.length ?? 0;
+    }
+    expect(parseStreamingChartSpec(`{"data":[{"a":1,"b":420`).spec?.data).toEqual([{ a: 1 }]);
+    expect(parseStreamingChartSpec(`{"title":"a\\`).spec).toEqual({ title: "a\\" });
+  });
+
   it("recommends perceptually sound charts and avoids >6-slice pie anti-patterns", () => {
     const manyCategories = Array.from({ length: 9 }, (_, i) => ({
       segment: `Seg-${i + 1}`,
@@ -81,5 +94,63 @@ describe("@glimmercn/digest", () => {
     expect(profile.recommendations[0]?.spec.kind).toBe("cartesian");
     expect(profile.recommendations[0]?.spec.layout).toBe("horizontal");
     expect(PREVIEW_FIXTURES.length).toBeGreaterThanOrEqual(14);
+  });
+
+  it("validates, digests, schemas, and compiles TSX for Core, Stock, Maps, and Gantt specs", () => {
+    const schema = getChartSpecJsonSchema();
+    const kindEnum = (schema.properties as Record<string, { enum?: readonly string[] }>).kind?.enum ?? [];
+    for (const k of [
+      "streamgraph",
+      "network",
+      "organization",
+      "venn",
+      "pareto",
+      "tilemap",
+      "pie3d",
+      "bar3d",
+      "stock",
+      "map",
+      "gantt"
+    ]) {
+      expect(kindEnum).toContain(k);
+    }
+
+    const stockSpec = {
+      kind: "stock" as const,
+      title: "AAPL",
+      data: [
+        { date: "2026-01-01", open: 100, high: 105, low: 98, close: 104 },
+        { date: "2026-01-02", open: 104, high: 108, low: 102, close: 107 }
+      ],
+      indicators: ["sma", "rsi"] as const,
+      series: [{ id: "close", mark: "candlestick" as const, key: "close" }]
+    };
+    expect(validateChartSpec(stockSpec).valid).toBe(true);
+    expect(computeChartDigest(stockSpec).status).toBe("ready");
+    expect(specToTsx(stockSpec)).toContain("<StockChart");
+
+    const mapSpec = {
+      kind: "map" as const,
+      title: "World",
+      data: [{ code: "NA", value: 120 }, { code: "EU", value: 95 }],
+      series: [{ id: "value", mark: "choropleth" as const, key: "value" }]
+    };
+    expect(validateChartSpec(mapSpec).valid).toBe(true);
+    expect(computeChartDigest(mapSpec).kind).toBe("map");
+    expect(specToTsx(mapSpec)).toContain("<MapChart");
+
+    const ganttSpec = {
+      kind: "gantt" as const,
+      title: "Roadmap",
+      data: [],
+      ganttTasks: [
+        { id: "t1", name: "Spec", start: "2026-01-01", end: "2026-01-04", progress: 1 },
+        { id: "t2", name: "Ship", start: "2026-01-04", end: "2026-01-10", progress: 0.4, dependency: "t1" }
+      ],
+      series: [{ id: "progress", mark: "gantt" as const, key: "progress" }]
+    };
+    expect(validateChartSpec(ganttSpec).valid).toBe(true);
+    expect(computeChartDigest(ganttSpec).kind).toBe("gantt");
+    expect(specToTsx(ganttSpec)).toContain("<GanttChart");
   });
 });

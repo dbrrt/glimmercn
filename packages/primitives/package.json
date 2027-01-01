@@ -14,6 +14,9 @@
     "./shape": "./src/shape/index.ts",
     "./spatial": "./src/spatial/index.ts",
     "./hierarchy": "./src/hierarchy/index.ts",
-    "./flow": "./src/flow/index.ts"
+    "./flow": "./src/flow/index.ts",
+    "./geo": "./src/geo/index.ts",
+    "./indicators": "./src/indicators/index.ts",
+    "./layout": "./src/layout/index.ts"
   }
 }

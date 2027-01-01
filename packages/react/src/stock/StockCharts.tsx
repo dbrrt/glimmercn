@@ -1,0 +1,1116 @@
+import React, { useMemo, useState } from "react";
+import {
+  areaPath,
+  computeBollingerBands,
+  computeEMA,
+  computeHeikinAshi,
+  computeKagi,
+  computeMACD,
+  computePointAndFigure,
+  computeRenko,
+  computeRSI,
+  computeSMA,
+  computeVWAP,
+  formatValue,
+  isFiniteNumber,
+  linePath,
+  niceTicks,
+  normalizePercentChange,
+  scaleLinear,
+  type OhlcBar
+} from "@glimmercn/primitives";
+import {
+  computeChartDigest,
+  type ChartSpec,
+  type DigestOptions,
+  type StockFlagSpec,
+  type StockIndicatorType
+} from "@glimmercn/digest";
+import {
+  ChartRoot,
+  resolveThemeTokens,
+  solveAutoMargins
+} from "../context/ChartContext.js";
+import { RenderTooltipOverlay } from "../interaction/Overlays.js";
+
+export type StockSeriesMode =
+  | "candlestick"
+  | "ohlc"
+  | "hollowCandlestick"
+  | "heikinAshi"
+  | "line"
+  | "area"
+  | "kagi"
+  | "renko"
+  | "pointAndFigure";
+
+export type StockRangePreset = "1M" | "3M" | "6M" | "YTD" | "1Y" | "All";
+
+export interface StockChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly xField?: string;
+  readonly openField?: string;
+  readonly highField?: string;
+  readonly lowField?: string;
+  readonly closeField?: string;
+  readonly volumeField?: string;
+  readonly defaultSeriesMode?: StockSeriesMode;
+  readonly indicators?: readonly StockIndicatorType[];
+  readonly stockFlags?: readonly StockFlagSpec[];
+  readonly comparePercent?: boolean;
+  readonly showRangeSelector?: boolean;
+  readonly showNavigator?: boolean;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<Record<string, unknown>>;
+}
+
+function num(row: Record<string, unknown> | undefined, field: string, fallback = 0): number {
+  if (!row) return fallback;
+  const v = row[field];
+  return isFiniteNumber(v) ? v : fallback;
+}
+
+function parseDateMs(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function inferModeFromSpec(spec?: ChartSpec<Record<string, unknown>>): StockSeriesMode {
+  const m = spec?.series[0]?.mark;
+  if (
+    m === "ohlc" ||
+    m === "hollowCandlestick" ||
+    m === "heikinAshi" ||
+    m === "kagi" ||
+    m === "renko" ||
+    m === "line" ||
+    m === "area"
+  ) {
+    return m;
+  }
+  return "candlestick";
+}
+
+function computeSliceForPreset(
+  rows: readonly Record<string, unknown>[],
+  xField: string,
+  preset: StockRangePreset
+): readonly [number, number] {
+  const n = rows.length;
+  if (n <= 2 || preset === "All") return [0, Math.max(0, n - 1)];
+
+  const lastMs = parseDateMs(rows[n - 1]?.[xField]);
+  if (lastMs !== null) {
+    const dayMs = 86_400_000;
+    let cutoff = lastMs;
+    if (preset === "1M") cutoff = lastMs - 30 * dayMs;
+    else if (preset === "3M") cutoff = lastMs - 90 * dayMs;
+    else if (preset === "6M") cutoff = lastMs - 180 * dayMs;
+    else if (preset === "1Y") cutoff = lastMs - 365 * dayMs;
+    else if (preset === "YTD") {
+      const d = new Date(lastMs);
+      cutoff = Date.UTC(d.getUTCFullYear(), 0, 1);
+    }
+    const startIdx = rows.findIndex((r) => {
+      const t = parseDateMs(r[xField]);
+      return t !== null && t >= cutoff;
+    });
+    if (startIdx >= 0 && startIdx < n - 1) return [startIdx, n - 1];
+  }
+
+  const ratioMap: Record<Exclude<StockRangePreset, "All">, number> = {
+    "1M": 0.15,
+    "3M": 0.3,
+    "6M": 0.5,
+    YTD: 0.65,
+    "1Y": 0.85
+  };
+  const keep = Math.max(2, Math.round(n * ratioMap[preset]));
+  return [Math.max(0, n - keep), n - 1];
+}
+
+export function StockChart<TDatum = Record<string, unknown>>(
+  props: StockChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 720, height: props.height ?? 420 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const specData = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const xField = props.xField ?? props._specOverride?.x?.field ?? "date";
+  const series0 = props._specOverride?.series[0];
+  const openField = props.openField ?? series0?.openKey ?? "open";
+  const highField = props.highField ?? series0?.highKey ?? "high";
+  const lowField = props.lowField ?? series0?.lowKey ?? "low";
+  const closeField =
+    props.closeField ??
+    series0?.closeKey ??
+    (typeof series0?.key === "string" ? series0.key : "close");
+  const volumeField = props.volumeField ?? "volume";
+
+  const [activePreset, setActivePreset] = useState<StockRangePreset>("All");
+  const [rangeIndices, setRangeIndices] = useState<readonly [number, number] | null>(null);
+  const [comparePct, setComparePct] = useState<boolean>(props.comparePercent ?? false);
+  const [seriesMode, setSeriesMode] = useState<StockSeriesMode>(
+    props.defaultSeriesMode ?? inferModeFromSpec(props._specOverride)
+  );
+
+  const activeIndicators: readonly StockIndicatorType[] =
+    props.indicators ?? props._specOverride?.indicators ?? [];
+  const flags: readonly StockFlagSpec[] =
+    props.stockFlags ?? props._specOverride?.stockFlags ?? [];
+
+  const totalCount = specData.length;
+  const startIdx = Math.max(0, Math.min(totalCount - 1, rangeIndices?.[0] ?? 0));
+  const endIdx = Math.max(startIdx, Math.min(totalCount - 1, rangeIndices?.[1] ?? Math.max(0, totalCount - 1)));
+  const visibleRows = totalCount > 0 ? specData.slice(startIdx, endIdx + 1) : [];
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "stock",
+        ...(props.title ? { title: props.title } : {}),
+        data: specData,
+        x: { field: xField },
+        ...(activeIndicators.length > 0 ? { indicators: activeIndicators } : {}),
+        ...(flags.length > 0 ? { stockFlags: flags } : {}),
+        series: [
+          {
+            id: closeField,
+            mark: seriesMode === "pointAndFigure" ? "candlestick" : seriesMode,
+            key: closeField,
+            openKey: openField,
+            highKey: highField,
+            lowKey: lowField,
+            closeKey: closeField
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      props.title,
+      specData,
+      xField,
+      activeIndicators,
+      flags,
+      closeField,
+      seriesMode,
+      openField,
+      highField,
+      lowField
+    ]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const hasRsi = activeIndicators.includes("rsi");
+  const hasMacd = activeIndicators.includes("macd");
+  const subPaneCount = (hasRsi ? 1 : 0) + (hasMacd ? 1 : 0);
+  const navigatorH = props.showNavigator !== false && totalCount > 2 ? 40 : 0;
+
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        hasLeftAxis: true,
+        hasBottomAxis: true,
+        userMargin: { top: 14, right: 20, bottom: 28 + navigatorH, left: 56 }
+      }),
+    [width, height, navigatorH]
+  );
+
+  const rawBars: OhlcBar[] = useMemo(
+    () =>
+      visibleRows.map((r) => {
+        const c = num(r, closeField);
+        const o = r[openField] !== undefined ? num(r, openField, c) : c;
+        const h = r[highField] !== undefined ? num(r, highField, Math.max(o, c)) : Math.max(o, c);
+        const l = r[lowField] !== undefined ? num(r, lowField, Math.min(o, c)) : Math.min(o, c);
+        const v = r[volumeField] !== undefined ? num(r, volumeField, 1) : undefined;
+        return {
+          open: o,
+          high: Math.max(h, o, c),
+          low: Math.min(l, o, c),
+          close: c,
+          ...(v !== undefined ? { volume: v } : {})
+        };
+      }),
+    [visibleRows, closeField, openField, highField, lowField, volumeField]
+  );
+
+  const displayBars: OhlcBar[] = useMemo(() => {
+    if (seriesMode === "heikinAshi") return computeHeikinAshi(rawBars);
+    return rawBars;
+  }, [rawBars, seriesMode]);
+
+  const closes = useMemo(() => displayBars.map((b) => b.close), [displayBars]);
+  const pctSeries = useMemo(
+    () => (comparePct ? normalizePercentChange(closes) : null),
+    [comparePct, closes]
+  );
+
+  const smaValues = useMemo(
+    () => (activeIndicators.includes("sma") && !comparePct ? computeSMA(closes, 14) : null),
+    [activeIndicators, comparePct, closes]
+  );
+  const emaValues = useMemo(
+    () => (activeIndicators.includes("ema") && !comparePct ? computeEMA(closes, 14) : null),
+    [activeIndicators, comparePct, closes]
+  );
+  const bbValues = useMemo(
+    () =>
+      activeIndicators.includes("bollinger") && !comparePct
+        ? computeBollingerBands(closes, 20, 2)
+        : null,
+    [activeIndicators, comparePct, closes]
+  );
+  const vwapValues = useMemo(
+    () => (activeIndicators.includes("vwap") && !comparePct ? computeVWAP(displayBars) : null),
+    [activeIndicators, comparePct, displayBars]
+  );
+  const rsiValues = useMemo(
+    () => (hasRsi ? computeRSI(closes, 14) : null),
+    [hasRsi, closes]
+  );
+  const macdValues = useMemo(
+    () => (hasMacd ? computeMACD(closes, 12, 26, 9) : null),
+    [hasMacd, closes]
+  );
+
+  const subPaneGap = 12;
+  const subPaneH = subPaneCount > 0 ? Math.max(44, Math.min(72, viewport.plotBox.height * 0.22)) : 0;
+  const mainPlotH = Math.max(
+    60,
+    viewport.plotBox.height - subPaneCount * (subPaneH + subPaneGap)
+  );
+  const plotW = Math.max(1, viewport.plotBox.width);
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  if (pctSeries) {
+    for (const v of pctSeries) {
+      if (v !== null) {
+        if (v < minY) minY = v;
+        if (v > maxY) maxY = v;
+      }
+    }
+  } else {
+    for (const b of displayBars) {
+      if (b.low < minY) minY = b.low;
+      if (b.high > maxY) maxY = b.high;
+    }
+    if (bbValues) {
+      for (const p of bbValues) {
+        if (p.lower !== null && p.lower < minY) minY = p.lower;
+        if (p.upper !== null && p.upper > maxY) maxY = p.upper;
+      }
+    }
+  }
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+    minY = 0;
+    maxY = 100;
+  }
+  if (maxY <= minY) {
+    minY -= 1;
+    maxY += 1;
+  }
+  const padY = (maxY - minY) * 0.08;
+  const yScale = scaleLinear({ domain: [minY - padY, maxY + padY], range: [mainPlotH, 0] });
+  const xScale = scaleLinear({
+    domain: [0, Math.max(1, visibleRows.length - 1)],
+    range: [0, plotW]
+  });
+
+  const upColor = "#10b981";
+  const downColor = "#ef4444";
+  const lineColor = themeTokens.palette[0] ?? "#2563eb";
+  const slotW = plotW / Math.max(1, visibleRows.length);
+  const candleW = Math.max(3, Math.min(18, slotW * 0.62));
+  const yTicks = niceTicks(yScale.domain()[0], yScale.domain()[1], 5);
+
+  const kagiPts = useMemo(
+    () => (seriesMode === "kagi" ? computeKagi(closes, 0.03) : []),
+    [seriesMode, closes]
+  );
+  const renkoBricks = useMemo(
+    () => (seriesMode === "renko" ? computeRenko(closes) : []),
+    [seriesMode, closes]
+  );
+  const pnfCols = useMemo(
+    () => (seriesMode === "pointAndFigure" ? computePointAndFigure(closes) : []),
+    [seriesMode, closes]
+  );
+
+  // Navigator mini sparkline
+  const allCloses = useMemo(
+    () => specData.map((r) => num(r, closeField)),
+    [specData, closeField]
+  );
+  const navMin = allCloses.length > 0 ? Math.min(...allCloses) : 0;
+  const navMax = allCloses.length > 0 ? Math.max(...allCloses) : 1;
+  const navX = scaleLinear({ domain: [0, Math.max(1, allCloses.length - 1)], range: [0, plotW] });
+  const navY = scaleLinear({
+    domain: navMin === navMax ? [navMin - 1, navMax + 1] : [navMin, navMax],
+    range: [Math.max(12, navigatorH - 12), 4]
+  });
+  const navPath =
+    allCloses.length > 1
+      ? linePath(
+          allCloses.map((v, i) => ({ i, v })),
+          { x: (d) => navX(d.i), y: (d) => navY(d.v), curve: "linear" }
+        )
+      : "";
+
+  const handlePreset = (preset: StockRangePreset): void => {
+    setActivePreset(preset);
+    if (preset === "All") {
+      setRangeIndices(null);
+    } else {
+      setRangeIndices(computeSliceForPreset(specData, xField, preset));
+    }
+  };
+
+  const handleNavigatorShift = (deltaStart: number, deltaEnd: number): void => {
+    if (totalCount <= 2) return;
+    const nextStart = Math.max(0, Math.min(totalCount - 2, startIdx + deltaStart));
+    const nextEnd = Math.max(nextStart + 1, Math.min(totalCount - 1, endIdx + deltaEnd));
+    setRangeIndices([nextStart, nextEnd]);
+    setActivePreset("All");
+  };
+
+  const presets: readonly StockRangePreset[] = ["1M", "3M", "6M", "YTD", "1Y", "All"];
+  const modes: readonly { id: StockSeriesMode; label: string }[] = [
+    { id: "candlestick", label: "Candle" },
+    { id: "ohlc", label: "OHLC" },
+    { id: "hollowCandlestick", label: "Hollow" },
+    { id: "heikinAshi", label: "Heikin-Ashi" },
+    { id: "line", label: "Line" },
+    { id: "area", label: "Area" },
+    { id: "kagi", label: "Kagi" },
+    { id: "renko", label: "Renko" },
+    { id: "pointAndFigure", label: "P&F" }
+  ];
+
+  const stepSize = Math.max(1, Math.round(totalCount * 0.1));
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="stock"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(props.description ? { description: props.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={visibleRows.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      headerSlot={
+        props.showRangeSelector !== false ? (
+          <div
+            data-glimmer-role="stock-toolbar"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              padding: "4px 12px 6px 12px",
+              fontSize: 11
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+              {presets.map((p) => {
+                const active = activePreset === p && (p !== "All" || rangeIndices === null);
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    data-glimmer-stock-range={p}
+                    aria-pressed={active}
+                    onClick={() => handlePreset(p)}
+                    style={{
+                      padding: "2px 7px",
+                      borderRadius: 4,
+                      border: `1px solid ${active ? lineColor : themeTokens.gridColor}`,
+                      background: active ? lineColor : "transparent",
+                      color: active ? "#ffffff" : themeTokens.foreground,
+                      cursor: "pointer",
+                      fontSize: 11,
+                      fontFamily: "inherit"
+                    }}
+                  >
+                    {p}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                data-glimmer-stock-compare="true"
+                aria-pressed={comparePct}
+                onClick={() => setComparePct((v) => !v)}
+                style={{
+                  padding: "2px 7px",
+                  borderRadius: 4,
+                  border: `1px solid ${comparePct ? lineColor : themeTokens.gridColor}`,
+                  background: comparePct ? lineColor : "transparent",
+                  color: comparePct ? "#ffffff" : themeTokens.foreground,
+                  cursor: "pointer",
+                  fontSize: 11,
+                  fontFamily: "inherit",
+                  marginLeft: 4
+                }}
+              >
+                % Compare
+              </button>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+              {modes.map((m) => {
+                const active = seriesMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-glimmer-stock-mode={m.id}
+                    aria-pressed={active}
+                    onClick={() => setSeriesMode(m.id)}
+                    style={{
+                      padding: "2px 6px",
+                      borderRadius: 4,
+                      border: `1px solid ${active ? lineColor : themeTokens.gridColor}`,
+                      background: active ? "rgba(37,99,235,0.12)" : "transparent",
+                      color: active ? lineColor : themeTokens.mutedForeground,
+                      cursor: "pointer",
+                      fontSize: 10.5,
+                      fontFamily: "inherit"
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null
+      }
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const hoverRow = (idx: number): void => {
+          const row = visibleRows[idx];
+          const bar = displayBars[idx];
+          if (!row || !bar) return;
+          const pct = pctSeries?.[idx];
+          const px = viewport.plotBox.x + xScale(idx);
+          const py = viewport.plotBox.y + yScale(pct ?? bar.close);
+          ctx.setInteraction({
+            mode: "hovering",
+            activeIndex: idx,
+            focusedSeriesIndex: 0,
+            activeXLabel: String(row[xField] ?? idx + 1),
+            pointerX: px,
+            pointerY: py,
+            items: comparePct && pct !== null && pct !== undefined
+              ? [
+                  {
+                    seriesId: "pct",
+                    label: "Change %",
+                    color: lineColor,
+                    value: pct,
+                    formattedValue: `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`
+                  }
+                ]
+              : [
+                  { seriesId: "open", label: "Open", color: lineColor, value: bar.open, formattedValue: formatValue(bar.open, "number") },
+                  { seriesId: "high", label: "High", color: upColor, value: bar.high, formattedValue: formatValue(bar.high, "number") },
+                  { seriesId: "low", label: "Low", color: downColor, value: bar.low, formattedValue: formatValue(bar.low, "number") },
+                  { seriesId: "close", label: "Close", color: bar.close >= bar.open ? upColor : downColor, value: bar.close, formattedValue: formatValue(bar.close, "number") }
+                ]
+          });
+        };
+
+        let nextSubTop = mainPlotH + subPaneGap;
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            {/* Grid & Y Axis */}
+            <g data-glimmer-role="grid">
+              {yTicks.map((t) => {
+                const y = yScale(t);
+                return (
+                  <line
+                    key={`yg-${t}`}
+                    x1={0}
+                    y1={y}
+                    x2={plotW}
+                    y2={y}
+                    stroke={themeTokens.gridColor}
+                    strokeDasharray="3 3"
+                  />
+                );
+              })}
+            </g>
+            <g data-glimmer-role="y-axis">
+              <line x1={0} y1={0} x2={0} y2={mainPlotH} stroke={themeTokens.axisColor} />
+              {yTicks.map((t) => (
+                <text
+                  key={`yt-${t}`}
+                  x={-8}
+                  y={yScale(t) + 3}
+                  textAnchor="end"
+                  fontSize={10.5}
+                  fill={themeTokens.mutedForeground}
+                >
+                  {comparePct ? `${t >= 0 ? "+" : ""}${t.toFixed(1)}%` : formatValue(t, "compact")}
+                </text>
+              ))}
+            </g>
+
+            {/* X Axis */}
+            <g data-glimmer-role="x-axis">
+              <line x1={0} y1={mainPlotH} x2={plotW} y2={mainPlotH} stroke={themeTokens.axisColor} />
+              {visibleRows.length > 0
+                ? [0, Math.floor((visibleRows.length - 1) / 2), visibleRows.length - 1]
+                    .filter((v, i, arr) => arr.indexOf(v) === i)
+                    .map((idx) => (
+                      <text
+                        key={`xt-${idx}`}
+                        x={xScale(idx)}
+                        y={mainPlotH + 14}
+                        textAnchor={idx === 0 ? "start" : idx === visibleRows.length - 1 ? "end" : "middle"}
+                        fontSize={10.5}
+                        fill={themeTokens.mutedForeground}
+                      >
+                        {String(visibleRows[idx]?.[xField] ?? idx + 1)}
+                      </text>
+                    ))
+                : null}
+            </g>
+
+            {/* Bollinger band area */}
+            {bbValues && !comparePct ? (
+              <g data-glimmer-indicator="bollinger">
+                <path
+                  d={areaPath(
+                    bbValues
+                      .map((p, i) => ({ ...p, i }))
+                      .filter((p) => p.upper !== null && p.lower !== null),
+                    {
+                      x: (p) => xScale(p.i),
+                      y0: (p) => yScale(p.lower!),
+                      y1: (p) => yScale(p.upper!),
+                      curve: "monotoneX"
+                    }
+                  )}
+                  fill="#8b5cf6"
+                  fillOpacity={0.12}
+                />
+                <path
+                  d={linePath(
+                    bbValues.map((p, i) => ({ v: p.upper, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#8b5cf6"
+                  strokeWidth={1}
+                  strokeDasharray="3 2"
+                />
+                <path
+                  d={linePath(
+                    bbValues.map((p, i) => ({ v: p.lower, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                  )}
+                  fill="none"
+                  stroke="#8b5cf6"
+                  strokeWidth={1}
+                  strokeDasharray="3 2"
+                />
+              </g>
+            ) : null}
+
+            {/* Main series */}
+            {comparePct && pctSeries ? (
+              <g data-glimmer-role="series">
+                <line
+                  x1={0}
+                  y1={yScale(0)}
+                  x2={plotW}
+                  y2={yScale(0)}
+                  stroke={themeTokens.axisColor}
+                  strokeDasharray="2 2"
+                />
+                <path
+                  d={linePath(
+                    pctSeries.map((v, i) => ({ v, i })),
+                    { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null), curve: "monotoneX" }
+                  )}
+                  fill="none"
+                  stroke={lineColor}
+                  strokeWidth={2}
+                />
+                {pctSeries.map((v, i) =>
+                  v !== null ? (
+                    <circle
+                      key={`pct-${i}`}
+                      data-glimmer-role="datum"
+                      cx={xScale(i)}
+                      cy={yScale(v)}
+                      r={3}
+                      fill={lineColor}
+                      onPointerMove={() => hoverRow(i)}
+                    />
+                  ) : null
+                )}
+              </g>
+            ) : seriesMode === "line" || seriesMode === "area" ? (
+              <g data-glimmer-role="series">
+                {seriesMode === "area" ? (
+                  <path
+                    d={areaPath(
+                      displayBars.map((b, i) => ({ b, i })),
+                      {
+                        x: (d) => xScale(d.i),
+                        y0: mainPlotH,
+                        y1: (d) => yScale(d.b.close),
+                        curve: "monotoneX"
+                      }
+                    )}
+                    fill={lineColor}
+                    fillOpacity={0.18}
+                  />
+                ) : null}
+                <path
+                  d={linePath(
+                    displayBars.map((b, i) => ({ b, i })),
+                    { x: (d) => xScale(d.i), y: (d) => yScale(d.b.close), curve: "monotoneX" }
+                  )}
+                  fill="none"
+                  stroke={lineColor}
+                  strokeWidth={2}
+                />
+                {displayBars.map((b, i) => (
+                  <circle
+                    key={`pt-${i}`}
+                    data-glimmer-role="datum"
+                    cx={xScale(i)}
+                    cy={yScale(b.close)}
+                    r={3}
+                    fill={lineColor}
+                    onPointerMove={() => hoverRow(i)}
+                  />
+                ))}
+              </g>
+            ) : seriesMode === "kagi" ? (
+              <g data-glimmer-role="series">
+                {kagiPts.slice(1).map((pt, idx) => {
+                  const prev = kagiPts[idx]!;
+                  const x1 = xScale(prev.index);
+                  const y1 = yScale(prev.price);
+                  const x2 = xScale(pt.index);
+                  const y2 = yScale(pt.price);
+                  const color = pt.thick ? upColor : downColor;
+                  return (
+                    <path
+                      key={`kagi-${idx}`}
+                      data-glimmer-role="datum"
+                      d={`M${x1},${y1}H${x2}V${y2}`}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={pt.thick ? 3.2 : 1.6}
+                    />
+                  );
+                })}
+              </g>
+            ) : seriesMode === "renko" ? (
+              <g data-glimmer-role="series">
+                {renkoBricks.map((brick, idx) => {
+                  const bw = Math.max(6, (plotW / Math.max(1, renkoBricks.length)) * 0.8);
+                  const bx = (idx / Math.max(1, renkoBricks.length)) * plotW + 2;
+                  const top = yScale(Math.max(brick.open, brick.close));
+                  const bot = yScale(Math.min(brick.open, brick.close));
+                  return (
+                    <rect
+                      key={`renko-${idx}`}
+                      data-glimmer-role="datum"
+                      x={bx}
+                      y={top}
+                      width={bw}
+                      height={Math.max(2, bot - top)}
+                      fill={brick.direction === "up" ? upColor : downColor}
+                      rx={1}
+                    />
+                  );
+                })}
+              </g>
+            ) : seriesMode === "pointAndFigure" ? (
+              <g data-glimmer-role="series">
+                {pnfCols.map((col, idx) => {
+                  const colX = ((idx + 0.5) / Math.max(1, pnfCols.length)) * plotW;
+                  return (
+                    <g key={`pnf-${idx}`}>
+                      {col.boxes.map((boxVal, bIdx) => {
+                        const cy = yScale(boxVal);
+                        return col.kind === "X" ? (
+                          <text
+                            key={`x-${bIdx}`}
+                            data-glimmer-role="datum"
+                            x={colX}
+                            y={cy + 3}
+                            textAnchor="middle"
+                            fontSize={10}
+                            fontWeight={700}
+                            fill={upColor}
+                          >
+                            X
+                          </text>
+                        ) : (
+                          <circle
+                            key={`o-${bIdx}`}
+                            data-glimmer-role="datum"
+                            cx={colX}
+                            cy={cy}
+                            r={3.5}
+                            fill="none"
+                            stroke={downColor}
+                            strokeWidth={1.6}
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            ) : (
+              /* candlestick, hollowCandlestick, heikinAshi, ohlc */
+              <g data-glimmer-role="series">
+                {displayBars.map((b, i) => {
+                  const cx = xScale(i);
+                  const isUp = b.close >= b.open;
+                  const col = isUp ? upColor : downColor;
+                  const yHigh = yScale(b.high);
+                  const yLow = yScale(b.low);
+                  const yOpen = yScale(b.open);
+                  const yClose = yScale(b.close);
+
+                  if (seriesMode === "ohlc") {
+                    const tickW = Math.max(3, candleW * 0.55);
+                    return (
+                      <g
+                        key={`ohlc-${i}`}
+                        data-glimmer-role="datum"
+                        onPointerMove={() => hoverRow(i)}
+                      >
+                        <line x1={cx} y1={yHigh} x2={cx} y2={yLow} stroke={col} strokeWidth={1.6} />
+                        <line x1={cx - tickW} y1={yOpen} x2={cx} y2={yOpen} stroke={col} strokeWidth={1.6} />
+                        <line x1={cx} y1={yClose} x2={cx + tickW} y2={yClose} stroke={col} strokeWidth={1.6} />
+                      </g>
+                    );
+                  }
+
+                  const top = Math.min(yOpen, yClose);
+                  const bodyH = Math.max(2, Math.abs(yClose - yOpen));
+                  const hollow = seriesMode === "hollowCandlestick" && isUp;
+                  return (
+                    <g
+                      key={`candle-${i}`}
+                      data-glimmer-role="datum"
+                      onPointerMove={() => hoverRow(i)}
+                    >
+                      <line x1={cx} y1={yHigh} x2={cx} y2={yLow} stroke={col} strokeWidth={1.4} />
+                      <rect
+                        x={cx - candleW / 2}
+                        y={top}
+                        width={candleW}
+                        height={bodyH}
+                        fill={hollow ? themeTokens.background : col}
+                        stroke={col}
+                        strokeWidth={1.4}
+                        rx={1}
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
+            {/* Overlay Indicators: SMA, EMA, VWAP */}
+            {smaValues ? (
+              <path
+                data-glimmer-indicator="sma"
+                d={linePath(
+                  smaValues.map((v, i) => ({ v, i })),
+                  { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                )}
+                fill="none"
+                stroke="#f59e0b"
+                strokeWidth={1.6}
+              />
+            ) : null}
+            {emaValues ? (
+              <path
+                data-glimmer-indicator="ema"
+                d={linePath(
+                  emaValues.map((v, i) => ({ v, i })),
+                  { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                )}
+                fill="none"
+                stroke="#06b6d4"
+                strokeWidth={1.6}
+              />
+            ) : null}
+            {vwapValues ? (
+              <path
+                data-glimmer-indicator="vwap"
+                d={linePath(
+                  vwapValues.map((v, i) => ({ v, i })),
+                  { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? yScale(d.v) : null) }
+                )}
+                fill="none"
+                stroke="#ec4899"
+                strokeWidth={1.5}
+                strokeDasharray="4 2"
+              />
+            ) : null}
+
+            {/* Stock event flags */}
+            {flags.map((f, fIdx) => {
+              const matchIdx = visibleRows.findIndex(
+                (r) => String(r[xField] ?? "") === String(f.date)
+              );
+              if (matchIdx < 0) return null;
+              const bar = displayBars[matchIdx];
+              if (!bar) return null;
+              const fx = xScale(matchIdx);
+              const fy = Math.max(18, yScale(bar.high) - 10);
+              return (
+                <g key={`flag-${fIdx}`} data-glimmer-role="stock-flag">
+                  <line
+                    x1={fx}
+                    y1={fy}
+                    x2={fx}
+                    y2={yScale(bar.high)}
+                    stroke={lineColor}
+                    strokeWidth={1.2}
+                  />
+                  <rect
+                    x={fx - 12}
+                    y={fy - 16}
+                    width={24}
+                    height={16}
+                    rx={3}
+                    fill={lineColor}
+                  />
+                  <text
+                    x={fx}
+                    y={fy - 5}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fontWeight={700}
+                    fill="#ffffff"
+                  >
+                    {f.title}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Sub-pane: RSI */}
+            {rsiValues ? (() => {
+              const paneTop = nextSubTop;
+              nextSubTop += subPaneH + subPaneGap;
+              const rsiScale = scaleLinear({ domain: [0, 100], range: [paneTop + subPaneH, paneTop] });
+              return (
+                <g data-glimmer-indicator="rsi">
+                  <rect
+                    x={0}
+                    y={paneTop}
+                    width={plotW}
+                    height={subPaneH}
+                    fill="none"
+                    stroke={themeTokens.gridColor}
+                  />
+                  <line x1={0} y1={rsiScale(70)} x2={plotW} y2={rsiScale(70)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <line x1={0} y1={rsiScale(30)} x2={plotW} y2={rsiScale(30)} stroke={themeTokens.gridColor} strokeDasharray="3 3" />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    RSI(14)
+                  </text>
+                  <path
+                    d={linePath(
+                      rsiValues.map((v, i) => ({ v, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? rsiScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#8b5cf6"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Sub-pane: MACD */}
+            {macdValues ? (() => {
+              const paneTop = nextSubTop;
+              const vals = macdValues.flatMap((m) =>
+                [m.macd, m.signal, m.histogram].filter((v): v is number => v !== null)
+              );
+              const absMax = Math.max(0.5, ...vals.map((v) => Math.abs(v)));
+              const macdScale = scaleLinear({ domain: [-absMax, absMax], range: [paneTop + subPaneH, paneTop] });
+              const zeroY = macdScale(0);
+              return (
+                <g data-glimmer-indicator="macd">
+                  <rect
+                    x={0}
+                    y={paneTop}
+                    width={plotW}
+                    height={subPaneH}
+                    fill="none"
+                    stroke={themeTokens.gridColor}
+                  />
+                  <line x1={0} y1={zeroY} x2={plotW} y2={zeroY} stroke={themeTokens.axisColor} />
+                  <text x={4} y={paneTop + 11} fontSize={9.5} fill={themeTokens.mutedForeground}>
+                    MACD(12,26,9)
+                  </text>
+                  {macdValues.map((m, i) => {
+                    if (m.histogram === null) return null;
+                    const yVal = macdScale(m.histogram);
+                    return (
+                      <rect
+                        key={`mh-${i}`}
+                        x={xScale(i) - Math.max(1.5, candleW * 0.35)}
+                        y={Math.min(zeroY, yVal)}
+                        width={Math.max(3, candleW * 0.7)}
+                        height={Math.max(1, Math.abs(yVal - zeroY))}
+                        fill={m.histogram >= 0 ? upColor : downColor}
+                        fillOpacity={0.55}
+                      />
+                    );
+                  })}
+                  <path
+                    d={linePath(
+                      macdValues.map((m, i) => ({ v: m.macd, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? macdScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke={lineColor}
+                    strokeWidth={1.4}
+                  />
+                  <path
+                    d={linePath(
+                      macdValues.map((m, i) => ({ v: m.signal, i })),
+                      { x: (d) => xScale(d.i), y: (d) => (d.v !== null ? macdScale(d.v) : null) }
+                    )}
+                    fill="none"
+                    stroke="#f97316"
+                    strokeWidth={1.2}
+                  />
+                </g>
+              );
+            })() : null}
+
+            {/* Navigator mini-preview */}
+            {navigatorH > 0 ? (() => {
+              const navTop = viewport.plotBox.height + 22;
+              const navInnerH = navigatorH - 8;
+              const selX0 = navX(startIdx);
+              const selX1 = Math.max(selX0 + 6, navX(endIdx));
+              return (
+                <g data-glimmer-role="stock-navigator" transform={`translate(0,${navTop})`}>
+                  <rect
+                    x={0}
+                    y={0}
+                    width={plotW}
+                    height={navInnerH}
+                    rx={3}
+                    fill={themeTokens.gridColor}
+                    fillOpacity={0.35}
+                    stroke={themeTokens.gridColor}
+                  />
+                  {navPath ? (
+                    <path d={navPath} fill="none" stroke={themeTokens.mutedForeground} strokeWidth={1.2} />
+                  ) : null}
+                  <rect
+                    x={selX0}
+                    y={0}
+                    width={selX1 - selX0}
+                    height={navInnerH}
+                    fill={lineColor}
+                    fillOpacity={0.16}
+                    stroke={lineColor}
+                    strokeWidth={1.2}
+                  />
+                  <rect
+                    x={Math.max(0, selX0 - 4)}
+                    y={4}
+                    width={8}
+                    height={navInnerH - 8}
+                    rx={2}
+                    fill={lineColor}
+                    style={{ cursor: "ew-resize" }}
+                    onClick={() => handleNavigatorShift(stepSize, 0)}
+                  />
+                  <rect
+                    x={Math.min(plotW - 8, selX1 - 4)}
+                    y={4}
+                    width={8}
+                    height={navInnerH - 8}
+                    rx={2}
+                    fill={lineColor}
+                    style={{ cursor: "ew-resize" }}
+                    onClick={() => handleNavigatorShift(0, -stepSize)}
+                  />
+                </g>
+              );
+            })() : null}
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+export function OhlcChart<TDatum = Record<string, unknown>>(
+  props: Omit<StockChartProps<TDatum>, "defaultSeriesMode">
+): React.ReactElement {
+  return <StockChart {...props} defaultSeriesMode="ohlc" />;
+}
+
+export function HeikinAshiChart<TDatum = Record<string, unknown>>(
+  props: Omit<StockChartProps<TDatum>, "defaultSeriesMode">
+): React.ReactElement {
+  return <StockChart {...props} defaultSeriesMode="heikinAshi" />;
+}
+
+export function KagiChart<TDatum = Record<string, unknown>>(
+  props: Omit<StockChartProps<TDatum>, "defaultSeriesMode">
+): React.ReactElement {
+  return <StockChart {...props} defaultSeriesMode="kagi" />;
+}
+
+export function RenkoChart<TDatum = Record<string, unknown>>(
+  props: Omit<StockChartProps<TDatum>, "defaultSeriesMode">
+): React.ReactElement {
+  return <StockChart {...props} defaultSeriesMode="renko" />;
+}

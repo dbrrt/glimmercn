@@ -6,10 +6,18 @@ import {
   isFiniteNumber,
   summarizeSeries,
   type CurveType,
+  type GanttTaskInput,
+  type GeoFeature,
+  type GeoProjectionType,
+  type GraphLinkInput,
+  type GraphNodeInput,
+  type OrgNodeInput,
   type SankeyInput,
   type StackOffsetMode,
+  type TilemapShape,
   type TrendDirection,
-  type ValueFormatPreset
+  type ValueFormatPreset,
+  type VennSetInput
 } from "@glimmercn/primitives";
 
 export type ChartKind =
@@ -39,7 +47,32 @@ export type ChartKind =
   | "bubble"
   | "lollipop"
   | "dumbbell"
-  | "slope";
+  | "slope"
+  | "network"
+  | "organization"
+  | "arcDiagram"
+  | "timeline"
+  | "streamgraph"
+  | "packedBubble"
+  | "variablePie"
+  | "variwide"
+  | "marimekko"
+  | "pyramid"
+  | "venn"
+  | "wordCloud"
+  | "pareto"
+  | "rangeArea"
+  | "columnRange"
+  | "windbarb"
+  | "vector"
+  | "tilemap"
+  | "parallelCoordinates"
+  | "pictorial"
+  | "bar3d"
+  | "pie3d"
+  | "stock"
+  | "map"
+  | "gantt";
 
 export type MarkType =
   | "line"
@@ -70,7 +103,43 @@ export type MarkType =
   | "ridgeline"
   | "waterfall"
   | "sparkline"
-  | "bullet";
+  | "bullet"
+  | "network"
+  | "organization"
+  | "arcDiagram"
+  | "timeline"
+  | "streamgraph"
+  | "packedBubble"
+  | "variablePie"
+  | "variwide"
+  | "marimekko"
+  | "pyramid"
+  | "venn"
+  | "wordCloud"
+  | "pareto"
+  | "rangeArea"
+  | "columnRange"
+  | "errorbar"
+  | "windbarb"
+  | "vector"
+  | "tilemap"
+  | "parallelCoordinates"
+  | "pictorial"
+  | "bar3d"
+  | "pie3d"
+  | "ohlc"
+  | "hollowCandlestick"
+  | "heikinAshi"
+  | "kagi"
+  | "renko"
+  | "flags"
+  | "choropleth"
+  | "mappoint"
+  | "mapbubble"
+  | "mapline"
+  | "flowmap"
+  | "geoheatmap"
+  | "gantt";
 
 export type ScaleKind =
   | "linear"
@@ -162,6 +231,19 @@ export interface DigestOptions {
   readonly maxOutliers?: number;
 }
 
+export interface GraphSpecInput {
+  readonly nodes: readonly GraphNodeInput[];
+  readonly links: readonly GraphLinkInput[];
+}
+
+export interface StockFlagSpec {
+  readonly date: string | number;
+  readonly title: string;
+  readonly text?: string;
+}
+
+export type StockIndicatorType = "sma" | "ema" | "bollinger" | "rsi" | "macd" | "vwap";
+
 export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly id?: string;
   readonly kind: ChartKind;
@@ -174,6 +256,18 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly hierarchyRoot?: HierarchyDatum;
   readonly sankey?: SankeyInput;
   readonly chord?: ChordInput;
+  readonly graph?: GraphSpecInput;
+  readonly orgRoot?: OrgNodeInput;
+  readonly vennSets?: readonly VennSetInput[];
+  readonly ganttTasks?: readonly GanttTaskInput[];
+  readonly geoFeatures?: readonly GeoFeature[];
+  readonly projection?: GeoProjectionType;
+  readonly tileShape?: TilemapShape;
+  readonly stockFlags?: readonly StockFlagSpec[];
+  readonly indicators?: readonly StockIndicatorType[];
+  readonly drilldown?: Readonly<
+    Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
+  >;
   readonly min?: number;
   readonly max?: number;
   readonly target?: number;
@@ -473,7 +567,32 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "bubble",
     "lollipop",
     "dumbbell",
-    "slope"
+    "slope",
+    "network",
+    "organization",
+    "arcDiagram",
+    "timeline",
+    "streamgraph",
+    "packedBubble",
+    "variablePie",
+    "variwide",
+    "marimekko",
+    "pyramid",
+    "venn",
+    "wordCloud",
+    "pareto",
+    "rangeArea",
+    "columnRange",
+    "windbarb",
+    "vector",
+    "tilemap",
+    "parallelCoordinates",
+    "pictorial",
+    "bar3d",
+    "pie3d",
+    "stock",
+    "map",
+    "gantt"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -491,8 +610,15 @@ export function validateChartSpec<T = Record<string, unknown>>(
   const hasHierarchy = Boolean(spec.hierarchyRoot);
   const hasSankey = Boolean(spec.sankey && spec.sankey.nodes.length > 0);
   const hasChord = Boolean(spec.chord && spec.chord.names.length > 0);
+  const hasGraph = Boolean(spec.graph && spec.graph.nodes.length > 0);
+  const hasOrg = Boolean(spec.orgRoot);
+  const hasVenn = Boolean(spec.vennSets && spec.vennSets.length > 0);
+  const hasGantt = Boolean(spec.ganttTasks && spec.ganttTasks.length > 0);
+  const hasGeo = Boolean(spec.geoFeatures && spec.geoFeatures.length > 0);
+  const hasStructuredPayload =
+    hasHierarchy || hasSankey || hasChord || hasGraph || hasOrg || hasVenn || hasGantt || hasGeo;
 
-  if (dataRows.length === 0 && !hasHierarchy && !hasSankey && !hasChord) {
+  if (dataRows.length === 0 && !hasStructuredPayload) {
     diagnostics.push({
       code: "GLIMMER_EMPTY_DATA",
       severity: "info",
@@ -502,9 +628,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
     });
   } else if (
     dataRows.length === 1 &&
-    !hasHierarchy &&
-    !hasSankey &&
-    !hasChord &&
+    !hasStructuredPayload &&
     spec.kind !== "bullet" &&
     spec.kind !== "gauge"
   ) {
@@ -518,7 +642,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
   }
 
   const seriesList = Array.isArray(spec.series) ? spec.series : [];
-  if (seriesList.length === 0 && dataRows.length > 0 && !hasHierarchy && !hasSankey && !hasChord) {
+  if (seriesList.length === 0 && dataRows.length > 0 && !hasStructuredPayload) {
     diagnostics.push({
       code: "GLIMMER_INVALID_SPEC",
       severity: "error",
@@ -834,6 +958,57 @@ export function computeChartDigest<T = Record<string, unknown>>(
         }
       ];
     }
+  } else if (effectiveRows.length === 0 && spec.graph) {
+    effectiveRows = spec.graph.nodes.map((n) => ({
+      name: n.label ?? n.id,
+      value: n.value ?? spec.graph!.links.filter((l) => l.source === n.id || l.target === n.id).length
+    }));
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      const gMark: MarkType = spec.kind === "arcDiagram" ? "arcDiagram" : "network";
+      effectiveSeries = [{ id: "graph-degree", mark: gMark, key: "value", label: "Node Weight" }];
+    }
+  } else if (effectiveRows.length === 0 && spec.orgRoot) {
+    const orgRows: Record<string, unknown>[] = [];
+    const walkOrg = (node: OrgNodeInput, depth: number): void => {
+      orgRows.push({ name: node.name, depth: depth + 1 });
+      for (const c of node.children ?? []) walkOrg(c, depth + 1);
+    };
+    walkOrg(spec.orgRoot, 0);
+    effectiveRows = orgRows;
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "org-depth", mark: "organization", key: "depth", label: "Org Depth" }];
+    }
+  } else if (effectiveRows.length === 0 && spec.vennSets) {
+    effectiveRows = spec.vennSets.map((v) => ({
+      name: v.label ?? v.sets.join(" ∩ "),
+      value: v.value
+    }));
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "venn-value", mark: "venn", key: "value", label: "Set Size" }];
+    }
+  } else if (effectiveRows.length === 0 && spec.ganttTasks) {
+    effectiveRows = spec.ganttTasks.map((t) => {
+      const startMs = typeof t.start === "number" ? t.start : Date.parse(String(t.start));
+      const endMs = typeof t.end === "number" ? t.end : Date.parse(String(t.end));
+      const days = Math.max(0, Math.round((endMs - startMs) / 86_400_000));
+      return { name: t.name, durationDays: Number.isFinite(days) ? days : 1 };
+    });
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "gantt-duration", mark: "gantt", key: "durationDays", label: "Duration (days)" }];
+    }
+  } else if (effectiveRows.length === 0 && spec.geoFeatures) {
+    effectiveRows = spec.geoFeatures.map((f, idx) => ({
+      name: String(f.properties?.name ?? f.properties?.code ?? f.id ?? `Region ${idx + 1}`),
+      value: Number(f.properties?.value ?? 1)
+    }));
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "geo-value", mark: "choropleth", key: "value", label: "Region Value" }];
+    }
   }
 
   let status: ChartStatus = "ready";
@@ -1088,7 +1263,32 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "bubble",
           "lollipop",
           "dumbbell",
-          "slope"
+          "slope",
+          "network",
+          "organization",
+          "arcDiagram",
+          "timeline",
+          "streamgraph",
+          "packedBubble",
+          "variablePie",
+          "variwide",
+          "marimekko",
+          "pyramid",
+          "venn",
+          "wordCloud",
+          "pareto",
+          "rangeArea",
+          "columnRange",
+          "windbarb",
+          "vector",
+          "tilemap",
+          "parallelCoordinates",
+          "pictorial",
+          "bar3d",
+          "pie3d",
+          "stock",
+          "map",
+          "gantt"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1251,6 +1451,82 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
   if (spec.kind === "bullet") {
     const k = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
     return `<BulletChart data={data} field=${JSON.stringify(k)} target={${spec.target ?? 100}}${titleProp} height={96} />`;
+  }
+
+  if (spec.kind === "network") {
+    return `<NetworkGraph nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "organization") {
+    return `<OrganizationChart root={orgRoot}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "arcDiagram") {
+    return `<ArcDiagramChart nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "timeline") {
+    return `<TimelineChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "streamgraph") {
+    return `<StreamgraphChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "packedBubble") {
+    return `<PackedBubbleChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "variablePie") {
+    return `<VariablePieChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "variwide") {
+    return `<VariwideChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "marimekko") {
+    return `<MarimekkoChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "pyramid") {
+    return `<PyramidChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "venn") {
+    return `<VennChart sets={vennSets}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "wordCloud") {
+    return `<WordCloudChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "pareto") {
+    return `<ParetoChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "rangeArea") {
+    return `<RangeAreaChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "columnRange") {
+    return `<ColumnRangeChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "windbarb") {
+    return `<WindbarbChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "vector") {
+    return `<VectorChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "tilemap") {
+    return `<TilemapChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "parallelCoordinates") {
+    return `<ParallelCoordinatesChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "pictorial") {
+    return `<PictorialChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "bar3d") {
+    return `<Bar3DChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "pie3d") {
+    return `<Pie3DChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "stock") {
+    return `<StockChart data={data}${titleProp} height={${spec.height ?? 420}} />`;
+  }
+  if (spec.kind === "map") {
+    return `<MapChart data={data} features={geoFeatures}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "gantt") {
+    return `<GanttChart tasks={ganttTasks}${titleProp}${heightProp} />`;
   }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));
@@ -1573,6 +1849,8 @@ export interface StreamingParseResult {
 /**
  * Incrementally closes partial JSON chunks streamed from an LLM tool call so `<StreamingChart>`
  * can progressively render chart chrome, axes, and incoming rows without throwing syntax errors.
+ * A chunk cut inside a key, number, or literal falls back to the last complete value, so the spec
+ * never drops back to `null` once the root object has opened.
  */
 export function parseStreamingChartSpec(partialJsonChunk: string): StreamingParseResult {
   const trimmed = partialJsonChunk.trim();
@@ -1587,6 +1865,7 @@ export function parseStreamingChartSpec(partialJsonChunk: string): StreamingPars
     const stack: string[] = [];
     let inString = false;
     let escaped = false;
+    let lastSafe: string | null = null;
 
     for (let i = 0; i < attempt.length; i++) {
       const ch = attempt[i]!;
@@ -1606,10 +1885,20 @@ export function parseStreamingChartSpec(partialJsonChunk: string): StreamingPars
         if (ch === "{") stack.push("}");
         else if (ch === "[") stack.push("]");
         else if (ch === "}" || ch === "]") stack.pop();
+
+        if (ch === "{" || ch === "[" || ch === ",") {
+          const end = ch === "," ? i : i + 1;
+          lastSafe = attempt.slice(0, end) + [...stack].reverse().join("");
+        }
       }
     }
 
-    if (inString) attempt += '"';
+    // A trailing number may still be missing digits (`420` of `42000`), so never report it
+    const endsInNumber = !inString && /(^|[\s:,[])-?\d[\d.eE+-]*$/.test(attempt);
+    if (endsInNumber && lastSafe !== null) attempt = lastSafe;
+    if (endsInNumber) stack.length = 0;
+
+    if (inString) attempt += escaped ? '\\"' : '"';
     attempt = attempt.replace(/,\s*$/, "").replace(/:\s*$/, ": null");
     while (stack.length > 0) {
       attempt += stack.pop()!;
@@ -1619,7 +1908,13 @@ export function parseStreamingChartSpec(partialJsonChunk: string): StreamingPars
       const repaired = JSON.parse(attempt) as Partial<ChartSpec<Record<string, unknown>>>;
       return { complete: false, spec: repaired };
     } catch {
-      return { complete: false, spec: null };
+      if (lastSafe === null) return { complete: false, spec: null };
+      try {
+        const truncated = JSON.parse(lastSafe) as Partial<ChartSpec<Record<string, unknown>>>;
+        return { complete: false, spec: truncated };
+      } catch {
+        return { complete: false, spec: null };
+      }
     }
   }
 }

@@ -5,3 +5,6 @@ export * from "./shape/index.js";
 export * from "./spatial/index.js";
 export * from "./hierarchy/index.js";
 export * from "./flow/index.js";
+export * from "./geo/index.js";
+export * from "./indicators/index.js";
+export * from "./layout/index.js";

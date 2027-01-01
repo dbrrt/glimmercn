@@ -46,6 +46,42 @@ import {
   SlopeChart,
   ViolinChart
 } from "../statistical/StatisticalCharts.js";
+import {
+  Bar3DChart,
+  ColumnRangeChart,
+  MarimekkoChart,
+  ParallelCoordinatesChart,
+  ParetoChart,
+  RangeAreaChart,
+  StreamgraphChart,
+  TilemapChart,
+  TimelineChart,
+  VariwideChart,
+  VectorChart,
+  WindbarbChart
+} from "../core/CartesianCoreCharts.js";
+import {
+  ArcDiagramChart,
+  DrilldownChart,
+  NetworkGraph,
+  OrganizationChart,
+  PackedBubbleChart,
+  PictorialChart,
+  Pie3DChart,
+  PyramidChart,
+  VariablePieChart,
+  VennChart,
+  WordCloudChart
+} from "../core/ProportionalAndGraphCharts.js";
+import {
+  HeikinAshiChart,
+  KagiChart,
+  OhlcChart,
+  RenkoChart,
+  StockChart
+} from "../stock/StockCharts.js";
+import { MapChart } from "../maps/MapCharts.js";
+import { GanttChart } from "../gantt/GanttChart.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -164,6 +200,226 @@ export function Chart<TDatum = Record<string, unknown>>(
   }
   if (spec.kind === "bullet") {
     return <BulletChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "streamgraph") {
+    return (
+      <StreamgraphChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "rangeArea") {
+    return (
+      <RangeAreaChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "columnRange") {
+    return (
+      <ColumnRangeChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "pareto") {
+    return (
+      <ParetoChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "variwide") {
+    return (
+      <VariwideChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "marimekko") {
+    return (
+      <MarimekkoChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "windbarb") {
+    return (
+      <WindbarbChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "vector") {
+    return (
+      <VectorChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "parallelCoordinates") {
+    return (
+      <ParallelCoordinatesChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "tilemap") {
+    return (
+      <TilemapChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "timeline") {
+    return (
+      <TimelineChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "bar3d") {
+    return (
+      <Bar3DChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "pyramid") {
+    return (
+      <PyramidChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "variablePie") {
+    return (
+      <VariablePieChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "pie3d") {
+    return (
+      <Pie3DChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "venn") {
+    return (
+      <VennChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "wordCloud") {
+    return (
+      <WordCloudChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "pictorial") {
+    return (
+      <PictorialChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "packedBubble") {
+    return (
+      <PackedBubbleChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "network") {
+    return (
+      <NetworkGraph
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "organization") {
+    return (
+      <OrganizationChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "arcDiagram") {
+    return (
+      <ArcDiagramChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "stock") {
+    return (
+      <StockChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "map") {
+    return (
+      <MapChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "gantt") {
+    return (
+      <GanttChart
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
   }
 
   return (
@@ -307,6 +563,219 @@ export function extractChartSpec(
     };
   }
 
+  if (element.type === DrilldownChart && p.spec) {
+    return p.spec as ChartSpec<Record<string, unknown>>;
+  }
+
+  if (
+    element.type === StockChart ||
+    element.type === OhlcChart ||
+    element.type === HeikinAshiChart ||
+    element.type === KagiChart ||
+    element.type === RenkoChart
+  ) {
+    const xField = typeof p.xField === "string" ? p.xField : "date";
+    const closeField = typeof p.closeField === "string" ? p.closeField : "close";
+    const openField = typeof p.openField === "string" ? p.openField : "open";
+    const highField = typeof p.highField === "string" ? p.highField : "high";
+    const lowField = typeof p.lowField === "string" ? p.lowField : "low";
+    const mode =
+      element.type === OhlcChart
+        ? "ohlc"
+        : element.type === HeikinAshiChart
+          ? "heikinAshi"
+          : element.type === KagiChart
+            ? "kagi"
+            : element.type === RenkoChart
+              ? "renko"
+              : typeof p.defaultMode === "string"
+                ? (p.defaultMode as ChartSpec["series"][number]["mark"])
+                : "candlestick";
+    return {
+      ...(id ? { id } : {}),
+      kind: "stock",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: closeField,
+          mark: mode,
+          key: closeField,
+          openKey: openField,
+          highKey: highField,
+          lowKey: lowField,
+          closeKey: closeField
+        }
+      ],
+      ...(Array.isArray(p.indicators)
+        ? { indicators: p.indicators as ChartSpec["indicators"] }
+        : {}),
+      ...(Array.isArray(p.stockFlags)
+        ? { stockFlags: p.stockFlags as ChartSpec["stockFlags"] }
+        : {})
+    };
+  }
+
+  if (element.type === MapChart) {
+    const joinBy = typeof p.joinBy === "string" ? p.joinBy : "code";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    const mode =
+      typeof p.mode === "string"
+        ? (p.mode as ChartSpec["series"][number]["mark"])
+        : "choropleth";
+    return {
+      ...(id ? { id } : {}),
+      kind: "map",
+      ...(title ? { title } : {}),
+      data,
+      ...(Array.isArray(p.features)
+        ? { geoFeatures: p.features as ChartSpec["geoFeatures"] }
+        : {}),
+      ...(typeof p.projection === "string"
+        ? { projection: p.projection as ChartSpec["projection"] }
+        : {}),
+      x: { field: joinBy },
+      series: [{ id: valueField, mark: mode, key: valueField }]
+    };
+  }
+
+  if (element.type === GanttChart) {
+    const tasks = Array.isArray(p.tasks) ? (p.tasks as ChartSpec["ganttTasks"]) : undefined;
+    return {
+      ...(id ? { id } : {}),
+      kind: "gantt",
+      ...(title ? { title } : {}),
+      data,
+      ...(tasks ? { ganttTasks: tasks } : {}),
+      series: [{ id: "gantt", mark: "gantt", key: "progress" }]
+    };
+  }
+
+  if (element.type === VennChart) {
+    const sets = Array.isArray(p.sets) ? (p.sets as ChartSpec["vennSets"]) : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "venn",
+      ...(title ? { title } : {}),
+      data: [],
+      vennSets: sets,
+      series: [{ id: "venn", mark: "venn", key: "value" }]
+    };
+  }
+
+  if (element.type === NetworkGraph || element.type === ArcDiagramChart) {
+    const kind = element.type === ArcDiagramChart ? "arcDiagram" : "network";
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    const links = Array.isArray(p.links) ? p.links : [];
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      data: [],
+      graph: { nodes, links } as ChartSpec["graph"],
+      series: [{ id: kind, mark: kind, key: "value" }]
+    };
+  }
+
+  if (element.type === OrganizationChart) {
+    return {
+      ...(id ? { id } : {}),
+      kind: "organization",
+      ...(title ? { title } : {}),
+      data: [],
+      ...(p.root ? { orgRoot: p.root as ChartSpec["orgRoot"] } : {}),
+      series: [{ id: "org", mark: "organization", key: "name" }]
+    };
+  }
+
+  if (element.type === RadarChart || element.type === RadialBarChart || element.type === FunnelChart) {
+    const kind =
+      element.type === RadarChart
+        ? "radar"
+        : element.type === RadialBarChart
+          ? "radialBar"
+          : "funnel";
+    const catField =
+      typeof p.angleField === "string"
+        ? p.angleField
+        : typeof p.categoryField === "string"
+          ? p.categoryField
+          : kind === "radar"
+            ? "metric"
+            : "name";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: catField },
+      series: [{ id: valField, mark: kind, key: valField, categoryKey: catField }]
+    };
+  }
+
+  const coreSimpleKinds = new Map<unknown, ChartSpec["kind"]>([
+    [StreamgraphChart, "streamgraph"],
+    [RangeAreaChart, "rangeArea"],
+    [ColumnRangeChart, "columnRange"],
+    [ParetoChart, "pareto"],
+    [VariwideChart, "variwide"],
+    [MarimekkoChart, "marimekko"],
+    [WindbarbChart, "windbarb"],
+    [VectorChart, "vector"],
+    [ParallelCoordinatesChart, "parallelCoordinates"],
+    [TilemapChart, "tilemap"],
+    [TimelineChart, "timeline"],
+    [Bar3DChart, "bar3d"],
+    [PyramidChart, "pyramid"],
+    [VariablePieChart, "variablePie"],
+    [Pie3DChart, "pie3d"],
+    [WordCloudChart, "wordCloud"],
+    [PictorialChart, "pictorial"],
+    [PackedBubbleChart, "packedBubble"]
+  ]);
+
+  const coreKind = coreSimpleKinds.get(element.type);
+  if (coreKind) {
+    const firstRow = data[0] ?? {};
+    const keys = Object.keys(firstRow);
+    const xField =
+      typeof p.xField === "string"
+        ? p.xField
+        : typeof p.categoryField === "string"
+          ? p.categoryField
+          : typeof p.textField === "string"
+            ? p.textField
+            : (keys[0] ?? "x");
+    const yField =
+      typeof p.yField === "string"
+        ? p.yField
+        : typeof p.valueField === "string"
+          ? p.valueField
+          : typeof p.weightField === "string"
+            ? p.weightField
+            : typeof p.highField === "string"
+              ? p.highField
+              : (keys.find((k) => k !== xField && typeof firstRow[k] === "number") ?? "value");
+    const seriesFields = Array.isArray(p.seriesFields)
+      ? (p.seriesFields as readonly string[])
+      : [yField];
+    return {
+      ...(id ? { id } : {}),
+      kind: coreKind,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: seriesFields.map((f) => ({
+        id: f,
+        mark: coreKind as ChartSpec["series"][number]["mark"],
+        key: f,
+        ...(typeof p.lowField === "string" ? { y0Key: p.lowField } : {})
+      }))
+    };
+  }
+
   const cartesianComponentMarks = new Map<unknown, { kind: ChartSpec["kind"]; mark: ChartSpec["series"][number]["mark"] }>([
     [LineChart, { kind: "cartesian", mark: "line" }],
     [AreaChart, { kind: "cartesian", mark: "area" }],
@@ -382,18 +851,50 @@ export interface StreamingChartProps {
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
 }
 
+type StreamedSpec = Partial<ChartSpec<Record<string, unknown>>>;
+
+/**
+ * Drops the parts of a partial spec that are still being written. JSON arrives in order, so only the
+ * last key can be unfinished. Drawing it early would flash errors and unstacked series.
+ */
+function settleStreamedSpec(spec: StreamedSpec): StreamedSpec {
+  const lastKey = Object.keys(spec).at(-1) as keyof StreamedSpec | undefined;
+  if (!lastKey || lastKey === "title") return spec;
+
+  if (lastKey === "data" && Array.isArray(spec.data)) {
+    return { ...spec, data: spec.data.slice(0, -1) };
+  }
+  if (lastKey === "series" && Array.isArray(spec.series)) {
+    const settled = spec.series.slice(0, -1);
+    const first = spec.series[0];
+    // A lone series is drawn as soon as its key names a real field
+    const firstIsUsable =
+      typeof first?.key === "string" && (spec.data?.some((row) => String(first.key) in row) ?? false);
+    return { ...spec, series: settled.length === 0 && first && firstIsUsable ? [first] : settled };
+  }
+
+  const { [lastKey]: _unfinished, ...rest } = spec;
+  return rest;
+}
+
 export function StreamingChart(props: StreamingChartProps): React.ReactElement {
   const parsed = useMemo(() => parseStreamingChartSpec(props.partialJson), [props.partialJson]);
+  const streamed = useMemo(
+    () => (parsed.spec && !parsed.complete ? settleStreamedSpec(parsed.spec) : parsed.spec),
+    [parsed]
+  );
+  const series = Array.isArray(streamed?.series) ? streamed.series : [];
+  // Rows without a series are a spec error, so hold them back until one arrives
+  const hasSeries = series.length > 0;
   const fallbackSpec: ChartSpec<Record<string, unknown>> = {
-    kind: parsed.spec?.kind ?? "cartesian",
-    ...(parsed.spec?.title ? { title: parsed.spec.title } : { title: "Streaming Chart…" }),
-    data: Array.isArray(parsed.spec?.data) ? parsed.spec.data : [],
-    ...(parsed.spec?.x ? { x: parsed.spec.x } : {}),
-    ...(parsed.spec?.y ? { y: parsed.spec.y } : {}),
-    series:
-      Array.isArray(parsed.spec?.series) && parsed.spec.series.length > 0
-        ? parsed.spec.series
-        : [{ id: "value", mark: "line", key: "value", label: "Streaming" }]
+    kind: streamed?.kind ?? "cartesian",
+    ...(streamed?.title ? { title: streamed.title } : { title: "Streaming Chart…" }),
+    data: hasSeries && Array.isArray(streamed?.data) ? streamed.data : [],
+    ...(streamed?.x ? { x: streamed.x } : {}),
+    ...(streamed?.y ? { y: streamed.y } : {}),
+    series: hasSeries
+      ? series
+      : [{ id: "value", mark: "line", key: "value", label: "Streaming" }]
   };
 
   return (

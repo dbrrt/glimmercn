@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to glimmercn are recorded here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- **react:** Cartesian charts: `StreamgraphChart`, `RangeAreaChart`, `ColumnRangeChart`, `ParetoChart`, `VariwideChart`, `MarimekkoChart`, `WindbarbChart`, `VectorChart`, `ParallelCoordinatesChart`, `TilemapChart`, `TimelineChart`, and `Bar3DChart`.
+- **react:** Proportional and graph charts: `PyramidChart`, `VariablePieChart`, `Pie3DChart`, `VennChart`, `WordCloudChart`, `PictorialChart`, `PackedBubbleChart`, `NetworkGraph`, `OrganizationChart`, `ArcDiagramChart`, `DependencyWheelChart`, and `DrilldownChart`.
+- **react:** Stock charts: `StockChart`, `OhlcChart`, `HeikinAshiChart`, `KagiChart`, and `RenkoChart`.
+- **react:** `MapChart` (also exported as `GeoChart`), `GanttChart`, `KpiCard`, and `DataGrid`.
+- **primitives:** `geo` module with map projections, paths, centroids, and bundled world regions.
+- **primitives:** `indicators` module with SMA, EMA, Bollinger Bands, RSI, MACD, VWAP, Heikin-Ashi, Kagi, Renko, and point-and-figure calculations.
+- **primitives:** `layout` module with force graph, packed bubble, organization, Venn, word cloud, streamgraph, tilemap, and Gantt layouts.
+- **digest, cli:** Chart spec kinds, fixtures, `specToTsx()` output, and Braille previews for the new charts.
+- **storybook:** Stories for the new core, stock, map, Gantt, and dashboard components.
+- **docs:** README gallery with screenshots, quick start, and AI-agent guide.
+- **react:** `BubbleChart`, `LollipopChart`, `DumbbellChart`, `SlopeChart`, `ViolinChart`, `RidgelineChart`, `CalendarChart`, `CirclePackingChart`, `TreeChart`, `ChordChart`, and `GaugeChart`.
+- Initial chart library, digest, CLI, previewers, and Storybook site.
+
+### Fixed
+
+- **digest:** `parseStreamingChartSpec()` falls back to the last complete value when a chunk is cut inside a key, number, or literal, and no longer reports partial numbers.
+- **react:** `StreamingChart` holds back unfinished rows and series instead of flashing errors while a spec streams in.
+- **storybook:** The streaming chart story stops when the spec is complete instead of looping.
+- **react, primitives:** Overlapping axes, legends, diagnostics, and tooltips.
+- **storybook:** Tables in MDX docs render correctly.
