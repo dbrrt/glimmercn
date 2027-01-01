@@ -776,6 +776,10 @@ export function extractChartSpec(
       ...(title ? { title } : {}),
       data,
       ...(tasks ? { ganttTasks: tasks } : {}),
+      ...(typeof p.viewMode === "string"
+        ? { ganttViewMode: p.viewMode as ChartSpec["ganttViewMode"] }
+        : {}),
+      ...(typeof p.showNavigator === "boolean" ? { showNavigator: p.showNavigator } : {}),
       series: [{ id: "gantt", mark: "gantt", key: "progress" }]
     };
   }

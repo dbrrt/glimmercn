@@ -6,6 +6,7 @@ Notable changes to glimmercn are recorded here. The format is based on [Keep a C
 
 ### Added
 
+- **primitives, react, digest, cli, storybook:** Enhanced `GanttChart` with drag-to-move/resize (`onTaskChange` callback), timeline navigator minimap with draggable window handles (`showNavigator`), multi-column super/sub grid axis headers, and `viewMode="resource"` grouping multiple tasks per resource row.
 - **primitives, react, digest, cli, storybook:** Enhanced `MapChart` with marker clustering (`clusterMarkers`), wheel and double-click zoom, logarithmic (`colorAxisScale="log"`) and stepped (`colorAxisScale="stepped"`, `colorAxisSteps`) color axes and legends, IDW interpolated geo heatmaps (`mode="interpolatedHeatmap"` / `"geoheatmap"`), and hub-and-spoke / spiderfied marker maps (`mode="spiderMap"` / `"spider"`).
 - **primitives, react, digest, cli, storybook:** Enhanced `StockChart` with a volume pane (`showVolume`), OHLC data grouping (`day`, `week`, `month`), multi-symbol percentage comparison (`compareSeries`), and 10 additional technical indicators (`stochastic`, `cci`, `atr`, `psar`, `ichimoku`, `pivotPoints`, `awesomeOscillator`, `accelerationBands`, `obv`, `cumulativeSum`).
 - **react, digest, cli, storybook:** Added `BeeswarmChart`, `RaincloudChart`, `IcicleChart` (with `FlameChart` flame-graph mode and click-to-zoom subtree navigation), `WaffleChart`, `UnitChart` (`pictogram` and `parliament` variants), and `PolarAreaChart`, along with `ChartSpec` kinds, fixtures, `specToTsx()`, and Braille previews.

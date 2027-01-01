@@ -59,6 +59,8 @@ import {
   computeStreamgraphStacks,
   computeTilemapCellPath,
   flattenGanttTasks,
+  groupGanttTasksByResource,
+  buildGanttTimeColumns,
   computeStochastic,
   computeCCI,
   computeATR,
@@ -431,12 +433,21 @@ describe("@glimmercn/primitives", () => {
     expect(computeTilemapCellPath(50, 50, 20, 20, "diamond")).toContain("L");
 
     const tasks = [
-      { id: "p1", name: "Phase 1", start: "2026-01-01", end: "2026-01-10" },
-      { id: "t1", name: "Design", start: "2026-01-01", end: "2026-01-05", parentId: "p1" },
-      { id: "t2", name: "Build", start: "2026-01-05", end: "2026-01-10", parentId: "p1", dependency: "t1" }
+      { id: "p1", name: "Phase 1", start: "2026-01-01", end: "2026-01-10", resource: "Platform" },
+      { id: "t1", name: "Design", start: "2026-01-01", end: "2026-01-05", parentId: "p1", resource: "Platform" },
+      { id: "t2", name: "Build", start: "2026-01-05", end: "2026-01-10", parentId: "p1", dependency: "t1", resource: "UI" }
     ];
     expect(flattenGanttTasks(tasks).rows.length).toBe(3);
     expect(flattenGanttTasks(tasks, new Set(["p1"])).rows.length).toBe(1);
+
+    const resGrouped = groupGanttTasksByResource(tasks);
+    expect(resGrouped.rows.length).toBe(2);
+    expect(resGrouped.rows[0]!.items.length).toBe(2);
+    expect(resGrouped.rows[0]!.laneCount).toBe(2);
+
+    const cols = buildGanttTimeColumns(resGrouped.minMs, resGrouped.maxMs, 6);
+    expect(cols.superColumns.length).toBeGreaterThan(0);
+    expect(cols.subColumns.length).toBe(6);
   });
 
   it("computes the 10 extended stock indicators and OHLC data grouping", () => {

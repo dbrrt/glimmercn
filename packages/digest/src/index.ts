@@ -292,6 +292,8 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly orgRoot?: OrgNodeInput;
   readonly vennSets?: readonly VennSetInput[];
   readonly ganttTasks?: readonly GanttTaskInput[];
+  readonly ganttViewMode?: "tree" | "resource";
+  readonly showNavigator?: boolean;
   readonly geoFeatures?: readonly GeoFeature[];
   readonly projection?: GeoProjectionType;
   readonly clusterMarkers?: boolean;
@@ -1638,7 +1640,11 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     return `<MapChart data={data} features={geoFeatures}${modeProp}${projProp}${clusterProp}${scaleProp}${stepsProp}${titleProp}${heightProp} />`;
   }
   if (spec.kind === "gantt") {
-    return `<GanttChart tasks={ganttTasks}${titleProp}${heightProp} />`;
+    const viewAttr = spec.ganttViewMode && spec.ganttViewMode !== "tree"
+      ? ` viewMode=${JSON.stringify(spec.ganttViewMode)}`
+      : "";
+    const navAttr = spec.showNavigator === false ? ` showNavigator={false}` : "";
+    return `<GanttChart tasks={ganttTasks}${viewAttr}${navAttr}${titleProp}${heightProp} />`;
   }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));

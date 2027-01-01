@@ -682,6 +682,63 @@ describe("@glimmercn/react", () => {
     expect(view.container.querySelectorAll("[data-glimmer-role='gantt-row']").length).toBe(2);
   });
 
+  it("renders GanttChart drag move/resize with onTaskChange, navigator, multi-column axis, and resource view", () => {
+    const changes: { id: string; start: string | number; end: string | number }[] = [];
+    const view = render(
+      <GanttChart
+        title="Enhanced Gantt"
+        showNavigator
+        onTaskChange={(updated) => {
+          changes.push({ id: updated.id, start: updated.start, end: updated.end });
+        }}
+        tasks={[
+          { id: "a1", name: "API", start: "2026-01-01", end: "2026-01-06", progress: 1, resource: "Platform" },
+          { id: "a2", name: "Auth", start: "2026-01-08", end: "2026-01-14", progress: 0.5, resource: "Platform" },
+          { id: "u1", name: "UI", start: "2026-01-04", end: "2026-01-12", progress: 0.7, resource: "Frontend" }
+        ]}
+      />
+    );
+
+    // Multi-column grid axis & navigator present
+    expect(view.container.querySelector("[data-glimmer-role='gantt-super-header']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-role='gantt-sub-header']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-role='gantt-navigator']")).not.toBeNull();
+
+    const firePointer = (el: Element, type: "pointerdown" | "pointermove" | "pointerup", clientX: number) => {
+      fireEvent(el, new MouseEvent(type, { bubbles: true, clientX }));
+    };
+
+    // Drag to move task bar and fire onTaskChange
+    const plotArea = view.container.querySelector("[data-glimmer-role='plot-area']")!;
+    const taskBar = view.container.querySelector("[data-glimmer-role='datum'][data-glimmer-task-id='a1']")!;
+    firePointer(taskBar, "pointerdown", 250);
+    firePointer(plotArea, "pointermove", 310);
+    firePointer(plotArea, "pointerup", 310);
+    expect(changes.length).toBe(1);
+    expect(changes[0]!.id).toBe("a1");
+    expect(changes[0]!.start).not.toBe("2026-01-01");
+
+    // Drag resize-end handle
+    const resizeEnd = view.container.querySelector("[data-glimmer-gantt-resize='end'][data-glimmer-task-id='u1']")!;
+    firePointer(resizeEnd, "pointerdown", 350);
+    firePointer(plotArea, "pointermove", 410);
+    firePointer(plotArea, "pointerup", 410);
+    expect(changes.length).toBe(2);
+    expect(changes[1]!.id).toBe("u1");
+
+    // Navigator left handle adjusts visible window
+    const navLeft = view.container.querySelector("[data-glimmer-gantt-nav='left']")!;
+    firePointer(navLeft, "pointerdown", 200);
+    firePointer(plotArea, "pointermove", 260);
+    firePointer(plotArea, "pointerup", 260);
+
+    // Switch to Resource view (several tasks per row)
+    expect(view.container.querySelectorAll("[data-glimmer-role='gantt-row']").length).toBe(3);
+    fireEvent.click(view.container.querySelector("[data-glimmer-gantt-view='resource']")!);
+    expect(view.container.querySelectorAll("[data-glimmer-role='gantt-row']").length).toBe(2);
+    expect(view.container.querySelector("[data-glimmer-resource='Platform']")).not.toBeNull();
+  });
+
   it("renders KpiCard and DataGrid with search, sort, pagination, and row selection", () => {
     const kpi = render(
       <KpiCard

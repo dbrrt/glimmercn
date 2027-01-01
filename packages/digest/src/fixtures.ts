@@ -851,6 +851,29 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "gantt-resource-schedule",
+    wave: "Highcharts Gantt",
+    category: "Hierarchical & Flow",
+    title: "Engineering Resource Allocation Schedule",
+    summary: "Resource-grouped GanttChart showing multiple tasks per resource row, multi-column grid axis, and timeline navigator.",
+    spec: {
+      id: "gantt-resource-schedule",
+      kind: "gantt",
+      title: "Team Resource Allocation",
+      ganttViewMode: "resource",
+      showNavigator: true,
+      data: [],
+      ganttTasks: [
+        { id: "r1", name: "API Gateway", start: "2026-01-02", end: "2026-01-08", progress: 1, resource: "Platform Team" },
+        { id: "r2", name: "Auth Migration", start: "2026-01-10", end: "2026-01-18", progress: 0.6, resource: "Platform Team" },
+        { id: "r3", name: "Chart Renderers", start: "2026-01-03", end: "2026-01-12", progress: 0.85, resource: "Frontend Team" },
+        { id: "r4", name: "Storybook Docs", start: "2026-01-13", end: "2026-01-21", progress: 0.4, resource: "Frontend Team" },
+        { id: "r5", name: "Load Testing", start: "2026-01-08", end: "2026-01-16", progress: 0.5, resource: "QA & SRE" }
+      ],
+      series: [{ id: "gantt", mark: "gantt", key: "progress", label: "Completion" }]
+    }
+  },
+  {
     id: "streamgraph-workload",
     wave: "Highcharts Core",
     category: "Cartesian",

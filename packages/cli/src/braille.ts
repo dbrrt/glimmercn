@@ -11,6 +11,7 @@ import {
   flattenGanttTasks,
   formatValue,
   geoCentroid,
+  groupGanttTasksByResource,
   groupOhlcBars,
   hierarchy,
   isFiniteNumber,
@@ -870,8 +871,35 @@ export function renderBrailleChart<T = Record<string, unknown>>(
             end: (r.end as string | number) ?? 1,
             ...(typeof r.progress === "number" ? { progress: r.progress } : {}),
             ...(typeof r.milestone === "boolean" ? { milestone: r.milestone } : {}),
-            ...(typeof r.parentId === "string" ? { parentId: r.parentId } : {})
+            ...(typeof r.parentId === "string" ? { parentId: r.parentId } : {}),
+            ...(typeof r.resource === "string" ? { resource: r.resource } : {}),
+            ...(typeof r.assignee === "string" ? { assignee: r.assignee } : {})
           }));
+    if (spec.ganttViewMode === "resource") {
+      const grouped = groupGanttTasksByResource(tasks);
+      if (grouped.rows.length > 0) {
+        const spanMs = Math.max(1, grouped.maxMs - grouped.minMs);
+        const rowStep = h / Math.max(1, grouped.rows.length);
+        for (let i = 0; i < grouped.rows.length; i++) {
+          const rRow = grouped.rows[i]!;
+          const yMid = (i + 0.5) * rowStep;
+          const barH = Math.max(1.5, rowStep * 0.55);
+          for (const item of rRow.items) {
+            const x0 = ((item.startMs - grouped.minMs) / spanMs) * (w - 4) + 2;
+            const x1 = Math.max(x0 + 2, ((item.endMs - grouped.minMs) / spanMs) * (w - 4) + 2);
+            canvas.fillRect(x0, yMid - barH / 2, x1, yMid + barH / 2);
+          }
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Resources: ${grouped.rows.length} · Tasks: ${tasks.length}`
+      ].join("\n");
+    }
     const flat = flattenGanttTasks(tasks);
     if (flat.rows.length > 0) {
       const spanMs = Math.max(1, flat.maxMs - flat.minMs);

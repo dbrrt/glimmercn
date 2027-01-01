@@ -543,6 +543,7 @@ export interface GanttTaskInput {
   readonly milestone?: boolean;
   readonly dependency?: string | readonly string[];
   readonly assignee?: string;
+  readonly resource?: string;
   readonly color?: string;
   readonly collapsed?: boolean;
 }
@@ -618,4 +619,148 @@ export function flattenGanttTasks(
   }
 
   return { rows, minMs, maxMs };
+}
+
+export interface GanttResourceTaskItem {
+  readonly task: GanttTaskInput;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly laneIndex: number;
+}
+
+export interface GanttResourceRow {
+  readonly resource: string;
+  readonly rowIndex: number;
+  readonly laneCount: number;
+  readonly items: readonly GanttResourceTaskItem[];
+}
+
+export function groupGanttTasksByResource(
+  tasks: readonly GanttTaskInput[],
+  options?: { readonly fallbackLabel?: string }
+): {
+  readonly rows: readonly GanttResourceRow[];
+  readonly minMs: number;
+  readonly maxMs: number;
+} {
+  const fallback = options?.fallbackLabel ?? "Unassigned";
+  const byRes = new Map<string, { task: GanttTaskInput; startMs: number; endMs: number }[]>();
+  let minMs = Infinity;
+  let maxMs = -Infinity;
+
+  for (const t of tasks) {
+    const startMs = toTimestampMs(t.start);
+    const endMs = Math.max(startMs, toTimestampMs(t.end));
+    if (startMs < minMs) minMs = startMs;
+    if (endMs > maxMs) maxMs = endMs;
+    const key = (t.resource ?? t.assignee ?? "").trim() || fallback;
+    const list = byRes.get(key) ?? [];
+    list.push({ task: t, startMs, endMs });
+    byRes.set(key, list);
+  }
+
+  if (!Number.isFinite(minMs)) {
+    minMs = Date.now();
+    maxMs = minMs + 86_400_000 * 7;
+  } else if (maxMs <= minMs) {
+    maxMs = minMs + 86_400_000;
+  }
+
+  const rows: GanttResourceRow[] = [];
+  for (const [resource, entries] of byRes.entries()) {
+    const sorted = [...entries].sort((a, b) => a.startMs - b.startMs);
+    const laneEnds: number[] = [];
+    const items: GanttResourceTaskItem[] = [];
+    for (const entry of sorted) {
+      let laneIndex = laneEnds.findIndex((endT) => endT <= entry.startMs);
+      if (laneIndex === -1) {
+        laneIndex = laneEnds.length;
+        laneEnds.push(entry.endMs);
+      } else {
+        laneEnds[laneIndex] = entry.endMs;
+      }
+      items.push({
+        task: entry.task,
+        startMs: entry.startMs,
+        endMs: entry.endMs,
+        laneIndex
+      });
+    }
+    rows.push({
+      resource,
+      rowIndex: rows.length,
+      laneCount: Math.max(1, laneEnds.length),
+      items
+    });
+  }
+
+  return { rows, minMs, maxMs };
+}
+
+export interface GanttTimeColumn {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly label: string;
+}
+
+export function buildGanttTimeColumns(
+  minMs: number,
+  maxMs: number,
+  maxSubColumns = 10
+): {
+  readonly superColumns: readonly GanttTimeColumn[];
+  readonly subColumns: readonly GanttTimeColumn[];
+} {
+  const spanMs = Math.max(1, maxMs - minMs);
+  const subCount = Math.max(3, Math.min(maxSubColumns, Math.round(maxSubColumns)));
+  const subStep = spanMs / subCount;
+  const subColumns: GanttTimeColumn[] = [];
+  for (let i = 0; i < subCount; i++) {
+    const s = minMs + i * subStep;
+    const e = minMs + (i + 1) * subStep;
+    const d = new Date(s);
+    const label =
+      spanMs <= 2 * 86_400_000
+        ? `${String(d.getUTCHours()).padStart(2, "0")}:00`
+        : `${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${d.getUTCDate()}`;
+    subColumns.push({ startMs: s, endMs: e, label });
+  }
+
+  const superColumns: GanttTimeColumn[] = [];
+  const DAY = 86_400_000;
+  if (spanMs <= 21 * DAY) {
+    // Group by weeks (7-day buckets)
+    const weekMs = 7 * DAY;
+    let cur = minMs;
+    let wkIdx = 1;
+    while (cur < maxMs - 1) {
+      const next = Math.min(maxMs, cur + weekMs);
+      const d = new Date(cur);
+      const m = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+      superColumns.push({
+        startMs: cur,
+        endMs: next,
+        label: `W${wkIdx} · ${m} ${d.getUTCDate()}`
+      });
+      cur = next;
+      wkIdx++;
+    }
+  } else {
+    // Group by UTC calendar months
+    let cur = minMs;
+    while (cur < maxMs - 1) {
+      const d = new Date(cur);
+      const nextMonthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      const next = Math.min(maxMs, nextMonthStart);
+      const m = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+      superColumns.push({
+        startMs: cur,
+        endMs: next,
+        label: `${m} ${d.getUTCFullYear()}`
+      });
+      cur = next;
+    }
+  }
+
+  return { superColumns, subColumns };
 }
