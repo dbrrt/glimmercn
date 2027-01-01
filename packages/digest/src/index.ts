@@ -13,6 +13,7 @@ import {
   type GraphLinkInput,
   type GraphNodeInput,
   type OrgNodeInput,
+  type RegressionModelType,
   type SankeyInput,
   type StackOffsetMode,
   type TilemapShape,
@@ -20,6 +21,14 @@ import {
   type ValueFormatPreset,
   type VennSetInput
 } from "@glimmercn/primitives";
+
+export interface GlobeFlightSpec {
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly label?: string;
+  readonly value?: number;
+  readonly color?: string;
+}
 
 export type ChartKind =
   | "cartesian"
@@ -84,7 +93,31 @@ export type ChartKind =
   | "rangeBar"
   | "radialColumn"
   | "coneFunnel"
-  | "linearGauge";
+  | "linearGauge"
+  | "bump"
+  | "polarLine"
+  | "barRace"
+  | "halfDonut"
+  | "nestedPie"
+  | "effectScatter"
+  | "scatterRegression"
+  | "singleAxisScatter"
+  | "scatterMatrix"
+  | "hexbin"
+  | "polarHeatmap"
+  | "circularGraph"
+  | "radialTree"
+  | "ringGauge"
+  | "pictorialBar"
+  | "themeRiver"
+  | "matrix"
+  | "cyclePlot"
+  | "scatter3d"
+  | "line3d"
+  | "surface3d"
+  | "bar3dGrid"
+  | "globe3d"
+  | "flowGL";
 
 export type MarkType =
   | "line"
@@ -166,7 +199,31 @@ export type MarkType =
   | "rangeBar"
   | "radialColumn"
   | "coneFunnel"
-  | "linearGauge";
+  | "linearGauge"
+  | "bump"
+  | "polarLine"
+  | "barRace"
+  | "halfDonut"
+  | "nestedPie"
+  | "effectScatter"
+  | "scatterRegression"
+  | "singleAxisScatter"
+  | "scatterMatrix"
+  | "hexbin"
+  | "polarHeatmap"
+  | "circularGraph"
+  | "radialTree"
+  | "ringGauge"
+  | "pictorialBar"
+  | "themeRiver"
+  | "matrix"
+  | "cyclePlot"
+  | "scatter3d"
+  | "line3d"
+  | "surface3d"
+  | "bar3dGrid"
+  | "globe3d"
+  | "flowGL";
 
 export type ScaleKind =
   | "linear"
@@ -331,6 +388,20 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly innerRadiusRatio?: number;
   readonly invertedDifference?: boolean;
   readonly showLabels?: boolean;
+  readonly regressionModel?: RegressionModelType;
+  readonly regressionDegree?: number;
+  readonly pictorialVariant?: "hill" | "dotted" | "symbol";
+  readonly matrixCellMark?: "heatmap" | "bubble" | "bar" | "pie";
+  readonly matrixDimensions?: readonly string[];
+  readonly zField?: string;
+  readonly yawDeg?: number;
+  readonly pitchDeg?: number;
+  readonly globeFlights?: readonly GlobeFlightSpec[];
+  readonly centerLonDeg?: number;
+  readonly centerLatDeg?: number;
+  readonly frameField?: string;
+  readonly activeFrame?: string | number;
+  readonly hexRadius?: number;
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -672,7 +743,31 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "rangeBar",
     "radialColumn",
     "coneFunnel",
-    "linearGauge"
+    "linearGauge",
+    "bump",
+    "polarLine",
+    "barRace",
+    "halfDonut",
+    "nestedPie",
+    "effectScatter",
+    "scatterRegression",
+    "singleAxisScatter",
+    "scatterMatrix",
+    "hexbin",
+    "polarHeatmap",
+    "circularGraph",
+    "radialTree",
+    "ringGauge",
+    "pictorialBar",
+    "themeRiver",
+    "matrix",
+    "cyclePlot",
+    "scatter3d",
+    "line3d",
+    "surface3d",
+    "bar3dGrid",
+    "globe3d",
+    "flowGL"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -695,8 +790,19 @@ export function validateChartSpec<T = Record<string, unknown>>(
   const hasVenn = Boolean(spec.vennSets && spec.vennSets.length > 0);
   const hasGantt = Boolean(spec.ganttTasks && spec.ganttTasks.length > 0);
   const hasGeo = Boolean(spec.geoFeatures && spec.geoFeatures.length > 0);
+  const hasGlobeFlights = Boolean(spec.globeFlights && spec.globeFlights.length > 0);
   const hasStructuredPayload =
-    hasHierarchy || hasSankey || hasChord || hasGraph || hasOrg || hasVenn || hasGantt || hasGeo;
+    hasHierarchy ||
+    hasSankey ||
+    hasChord ||
+    hasGraph ||
+    hasOrg ||
+    hasVenn ||
+    hasGantt ||
+    hasGeo ||
+    hasGlobeFlights ||
+    spec.kind === "globe3d" ||
+    spec.kind === "flowGL";
 
   if (dataRows.length === 0 && !hasStructuredPayload) {
     diagnostics.push({
@@ -711,7 +817,8 @@ export function validateChartSpec<T = Record<string, unknown>>(
     !hasStructuredPayload &&
     spec.kind !== "bullet" &&
     spec.kind !== "gauge" &&
-    spec.kind !== "linearGauge"
+    spec.kind !== "linearGauge" &&
+    spec.kind !== "ringGauge"
   ) {
     diagnostics.push({
       code: "GLIMMER_SINGLE_DATUM",
@@ -987,9 +1094,11 @@ export function computeChartDigest<T = Record<string, unknown>>(
             ? "pack"
             : spec.kind === "tree"
               ? "tree"
-              : spec.kind === "icicle"
-                ? "icicle"
-                : "treemap";
+              : spec.kind === "radialTree"
+                ? "radialTree"
+                : spec.kind === "icicle"
+                  ? "icicle"
+                  : "treemap";
       effectiveSeries = [
         {
           id: "hierarchy-value",
@@ -1048,7 +1157,12 @@ export function computeChartDigest<T = Record<string, unknown>>(
     }));
     effectiveXField = "name";
     if (effectiveSeries.length === 0) {
-      const gMark: MarkType = spec.kind === "arcDiagram" ? "arcDiagram" : "network";
+      const gMark: MarkType =
+        spec.kind === "arcDiagram"
+          ? "arcDiagram"
+          : spec.kind === "circularGraph"
+            ? "circularGraph"
+            : "network";
       effectiveSeries = [{ id: "graph-degree", mark: gMark, key: "value", label: "Node Weight" }];
     }
   } else if (effectiveRows.length === 0 && spec.orgRoot) {
@@ -1092,6 +1206,21 @@ export function computeChartDigest<T = Record<string, unknown>>(
     if (effectiveSeries.length === 0) {
       effectiveSeries = [{ id: "geo-value", mark: "choropleth", key: "value", label: "Region Value" }];
     }
+  } else if (effectiveRows.length === 0 && spec.globeFlights && spec.globeFlights.length > 0) {
+    effectiveRows = spec.globeFlights.map((fl, idx) => ({
+      route: fl.label ?? `Route ${idx + 1}`,
+      value: fl.value ?? 1
+    }));
+    effectiveXField = "route";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "globe-flights", mark: "globe3d", key: "value", label: "Flight Traffic" }];
+    }
+  } else if (effectiveRows.length === 0 && (spec.kind === "globe3d" || spec.kind === "flowGL")) {
+    effectiveRows = [{ name: spec.kind, value: 1 }];
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: spec.kind, mark: spec.kind, key: "value", label: spec.title ?? spec.kind }];
+    }
   }
 
   let status: ChartStatus = "ready";
@@ -1099,7 +1228,15 @@ export function computeChartDigest<T = Record<string, unknown>>(
     status = "degraded";
   } else if (effectiveRows.length === 0) {
     status = "empty";
-  } else if (effectiveRows.length === 1 && spec.kind !== "bullet" && spec.kind !== "gauge" && spec.kind !== "linearGauge") {
+  } else if (
+    effectiveRows.length === 1 &&
+    spec.kind !== "bullet" &&
+    spec.kind !== "gauge" &&
+    spec.kind !== "linearGauge" &&
+    spec.kind !== "ringGauge" &&
+    spec.kind !== "globe3d" &&
+    spec.kind !== "flowGL"
+  ) {
     status = "single-datum";
   }
 
@@ -1382,7 +1519,31 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "rangeBar",
           "radialColumn",
           "coneFunnel",
-          "linearGauge"
+          "linearGauge",
+          "bump",
+          "polarLine",
+          "barRace",
+          "halfDonut",
+          "nestedPie",
+          "effectScatter",
+          "scatterRegression",
+          "singleAxisScatter",
+          "scatterMatrix",
+          "hexbin",
+          "polarHeatmap",
+          "circularGraph",
+          "radialTree",
+          "ringGauge",
+          "pictorialBar",
+          "themeRiver",
+          "matrix",
+          "cyclePlot",
+          "scatter3d",
+          "line3d",
+          "surface3d",
+          "bar3dGrid",
+          "globe3d",
+          "flowGL"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1726,6 +1887,126 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
       : "";
     const navAttr = spec.showNavigator === false ? ` showNavigator={false}` : "";
     return `<GanttChart tasks={ganttTasks}${viewAttr}${navAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "bump") {
+    const xField = spec.x?.field ?? "period";
+    return `<BumpChart data={data} xField=${JSON.stringify(xField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "polarLine") {
+    const angleField = spec.x?.field ?? "angle";
+    const radiusField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "radius";
+    return `<PolarLineChart data={data} angleField=${JSON.stringify(angleField)} radiusField=${JSON.stringify(radiusField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "barRace") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const frameAttr = spec.frameField ? ` frameField=${JSON.stringify(spec.frameField)}` : "";
+    return `<BarRaceChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${frameAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "halfDonut") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<HalfDonutChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "nestedPie") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<NestedPieChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "effectScatter") {
+    const xField = spec.x?.field ?? "x";
+    const yField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "y";
+    return `<EffectScatterChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "scatterRegression") {
+    const xField = spec.x?.field ?? "x";
+    const yField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "y";
+    const modelAttr = spec.regressionModel ? ` model=${JSON.stringify(spec.regressionModel)}` : "";
+    return `<ScatterRegressionChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)}${modelAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "singleAxisScatter") {
+    const xField = spec.x?.field ?? "hour";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<SingleAxisScatterChart data={data} xField=${JSON.stringify(xField)} valueField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "scatterMatrix") {
+    const dimsAttr =
+      spec.matrixDimensions && spec.matrixDimensions.length > 0
+        ? ` dimensions={${JSON.stringify(spec.matrixDimensions)}}`
+        : "";
+    return `<ScatterMatrixChart data={data}${dimsAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "hexbin") {
+    const xField = spec.x?.field ?? "x";
+    const yField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "y";
+    return `<HexbinChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "polarHeatmap") {
+    const angleField = spec.x?.field ?? "angle";
+    const radiusField = spec.series[0]?.yField ?? "radius";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<PolarHeatmapChart data={data} angleField=${JSON.stringify(angleField)} radiusField=${JSON.stringify(radiusField)} valueField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "circularGraph") {
+    return `<CircularGraphChart nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "radialTree") {
+    return `<RadialTreeChart root={hierarchyRoot}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "ringGauge") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<RingGaugeChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "pictorialBar") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const varAttr = spec.pictorialVariant ? ` variant=${JSON.stringify(spec.pictorialVariant)}` : "";
+    return `<PictorialBarChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${varAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "themeRiver") {
+    const xField = spec.x?.field ?? "date";
+    return `<ThemeRiverChart data={data} xField=${JSON.stringify(xField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "matrix") {
+    const cellAttr = spec.matrixCellMark ? ` cellMark=${JSON.stringify(spec.matrixCellMark)}` : "";
+    return `<MatrixChart data={data}${cellAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "cyclePlot") {
+    const cycleField = spec.x?.field ?? "month";
+    const subField = spec.series[0]?.categoryKey ?? "year";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<CyclePlotChart data={data} cycleField=${JSON.stringify(cycleField)} subField=${JSON.stringify(subField)} valueField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "scatter3d") {
+    const xField = spec.x?.field ?? "x";
+    const yField = spec.series[0]?.yField ?? "y";
+    const zField = spec.zField ?? (typeof spec.series[0]?.key === "string" ? spec.series[0].key : "z");
+    return `<Scatter3DChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)} zField=${JSON.stringify(zField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "line3d") {
+    const xField = spec.x?.field ?? "x";
+    const yField = spec.series[0]?.yField ?? "y";
+    const zField = spec.zField ?? (typeof spec.series[0]?.key === "string" ? spec.series[0].key : "z");
+    return `<Line3DChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)} zField=${JSON.stringify(zField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "surface3d") {
+    const xField = spec.x?.field ?? "x";
+    const yField = spec.series[0]?.yField ?? "y";
+    const zField = spec.zField ?? (typeof spec.series[0]?.key === "string" ? spec.series[0].key : "z");
+    return `<Surface3DChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)} zField=${JSON.stringify(zField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "bar3dGrid") {
+    const xField = spec.x?.field ?? "x";
+    const yField = spec.series[0]?.yField ?? "y";
+    const zField = spec.zField ?? (typeof spec.series[0]?.key === "string" ? spec.series[0].key : "z");
+    return `<Bar3DGridChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)} zField=${JSON.stringify(zField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "globe3d") {
+    return `<Globe3DChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "flowGL") {
+    return `<FlowFieldChart data={data}${titleProp}${heightProp} />`;
   }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));

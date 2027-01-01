@@ -11,6 +11,8 @@ export * from "./core/ProportionalAndGraphCharts.js";
 export * from "./stock/StockCharts.js";
 export * from "./maps/MapCharts.js";
 export * from "./gantt/GanttChart.js";
+export * from "./echarts/ECharts2DCharts.js";
+export * from "./echarts/ECharts3DCharts.js";
 export * from "./dashboard/DashboardComponents.js";
 export * from "./dashboard/DashboardProvider.js";
 export * from "./export/exportChart.js";

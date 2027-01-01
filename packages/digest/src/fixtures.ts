@@ -9,6 +9,7 @@ export interface PreviewFixture {
     | "Statistical & Financial"
     | "Hierarchical & Flow"
     | "Micro & Dense"
+    | "3D & Spatial"
     | "AI Diagnostics";
   readonly title: string;
   readonly summary: string;
@@ -1208,6 +1209,125 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
       ranges: [60, 85, 100],
       data: [{ label: "GPU Pool A", utilization: 74 }],
       series: [{ id: "utilization", mark: "linearGauge", key: "utilization", label: "Utilization %" }]
+    }
+  },
+  {
+    id: "bump-ranking",
+    wave: "Wave 38",
+    category: "Cartesian",
+    title: "Bump Chart (Multi-Period Ranking)",
+    summary: "ECharts bump-chart ranking trajectories with inverted rank axis and S-curve transitions.",
+    spec: {
+      id: "bump-ranking",
+      kind: "bump",
+      title: "Cloud Runtime Market Rank (2021–2025)",
+      data: [
+        { year: "2021", Glimmer: 4, Vega: 1, ECharts: 2, D3: 3 },
+        { year: "2022", Glimmer: 3, Vega: 2, ECharts: 1, D3: 4 },
+        { year: "2023", Glimmer: 2, Vega: 3, ECharts: 1, D3: 4 },
+        { year: "2024", Glimmer: 1, Vega: 4, ECharts: 2, D3: 3 },
+        { year: "2025", Glimmer: 1, Vega: 3, ECharts: 2, D3: 4 }
+      ],
+      x: { field: "year" },
+      series: [
+        { id: "Glimmer", mark: "bump", key: "Glimmer", label: "Glimmer" },
+        { id: "ECharts", mark: "bump", key: "ECharts", label: "ECharts" },
+        { id: "Vega", mark: "bump", key: "Vega", label: "Vega" },
+        { id: "D3", mark: "bump", key: "D3", label: "D3" }
+      ]
+    }
+  },
+  {
+    id: "ring-gauge-progress",
+    wave: "Wave 39",
+    category: "Radial & Proportional",
+    title: "Multi-Ring Progress Gauge",
+    summary: "ECharts concentric ring gauge with rounded caps and stacked completion readouts.",
+    spec: {
+      id: "ring-gauge-progress",
+      kind: "ringGauge",
+      title: "SLO Health Rings",
+      data: [
+        { metric: "Availability", score: 99 },
+        { metric: "Latency Budget", score: 84 },
+        { metric: "Cache Hit", score: 72 }
+      ],
+      x: { field: "metric" },
+      series: [{ id: "score", mark: "ringGauge", key: "score", categoryKey: "metric", label: "Score %" }]
+    }
+  },
+  {
+    id: "matrix-correlation",
+    wave: "Wave 40",
+    category: "Statistical & Financial",
+    title: "ECharts Matrix Correlation Grid",
+    summary: "Structured row × column correlation matrix with signed intensity encoding.",
+    spec: {
+      id: "matrix-correlation",
+      kind: "matrix",
+      matrixCellMark: "bubble",
+      title: "Factor Correlation Matrix",
+      data: [
+        { row: "CPU", col: "CPU", value: 1.0 },
+        { row: "CPU", col: "Memory", value: 0.72 },
+        { row: "CPU", col: "Latency", value: 0.84 },
+        { row: "Memory", col: "CPU", value: 0.72 },
+        { row: "Memory", col: "Memory", value: 1.0 },
+        { row: "Memory", col: "Latency", value: 0.54 },
+        { row: "Latency", col: "CPU", value: 0.84 },
+        { row: "Latency", col: "Memory", value: 0.54 },
+        { row: "Latency", col: "Latency", value: 1.0 }
+      ],
+      x: { field: "col" },
+      series: [{ id: "corr", mark: "matrix", key: "value", yField: "row", label: "Correlation" }]
+    }
+  },
+  {
+    id: "globe3d-flights",
+    wave: "Wave 41",
+    category: "3D & Spatial",
+    title: "3D Orthographic Globe with Great-Circle Flights",
+    summary: "ECharts-GL 3D orthographic globe with continents, graticule, flight arcs, and surface spikes.",
+    spec: {
+      id: "globe3d-flights",
+      kind: "globe3d",
+      title: "Global Backbone Routes",
+      centerLonDeg: -20,
+      centerLatDeg: 28,
+      data: [
+        { city: "New York", lon: -74.0, lat: 40.7, traffic: 95 },
+        { city: "London", lon: -0.1, lat: 51.5, traffic: 88 },
+        { city: "Tokyo", lon: 139.7, lat: 35.7, traffic: 91 },
+        { city: "Frankfurt", lon: 8.7, lat: 50.1, traffic: 79 }
+      ],
+      globeFlights: [
+        { from: [-74.0, 40.7], to: [-0.1, 51.5], label: "NYC → LON", value: 95 },
+        { from: [-0.1, 51.5], to: [8.7, 50.1], label: "LON → FRA", value: 82 },
+        { from: [8.7, 50.1], to: [139.7, 35.7], label: "FRA → TYO", value: 74 }
+      ],
+      x: { field: "city" },
+      series: [{ id: "traffic", mark: "globe3d", key: "traffic", label: "Traffic" }]
+    }
+  },
+  {
+    id: "surface3d-wave",
+    wave: "Wave 42",
+    category: "3D & Spatial",
+    title: "3D Parametric Wave Surface",
+    summary: "ECharts-GL painter-sorted 3D surface mesh with OKLCH elevation shading.",
+    spec: {
+      id: "surface3d-wave",
+      kind: "surface3d",
+      title: "3D Standing Wave Surface",
+      zField: "z",
+      data: Array.from({ length: 81 }, (_, idx) => {
+        const ix = (idx % 9) - 4;
+        const iy = Math.floor(idx / 9) - 4;
+        const r = Math.hypot(ix, iy);
+        return { x: ix, y: iy, z: Number((Math.cos(r * 0.85) * Math.exp(-r * 0.18)).toFixed(3)) };
+      }),
+      x: { field: "x" },
+      series: [{ id: "z", mark: "surface3d", key: "z", yField: "y", label: "Elevation" }]
     }
   },
   {

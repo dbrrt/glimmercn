@@ -113,6 +113,34 @@ import {
   MapShapeChart
 } from "../maps/MapCharts.js";
 import { GanttChart } from "../gantt/GanttChart.js";
+import {
+  BarRaceChart,
+  BumpChart,
+  CircularGraphChart,
+  CyclePlotChart,
+  EffectScatterChart,
+  HalfDonutChart,
+  HexbinChart,
+  MatrixChart,
+  NestedPieChart,
+  PictorialBarChart,
+  PolarHeatmapChart,
+  PolarLineChart,
+  RadialTreeChart,
+  RingGaugeChart,
+  ScatterMatrixChart,
+  ScatterRegressionChart,
+  SingleAxisScatterChart,
+  ThemeRiverChart
+} from "../echarts/ECharts2DCharts.js";
+import {
+  Bar3DGridChart,
+  FlowFieldChart,
+  Globe3DChart,
+  Line3DChart,
+  Scatter3DChart,
+  Surface3DChart
+} from "../echarts/ECharts3DCharts.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -507,6 +535,79 @@ export function Chart<TDatum = Record<string, unknown>>(
         {...sizeProps}
       />
     );
+  }
+  const overrideSpec = spec as unknown as ChartSpec<Record<string, unknown>>;
+  if (spec.kind === "bump") {
+    return <BumpChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "polarLine") {
+    return <PolarLineChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "barRace") {
+    return <BarRaceChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "halfDonut") {
+    return <HalfDonutChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "nestedPie") {
+    return <NestedPieChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "effectScatter") {
+    return <EffectScatterChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "scatterRegression") {
+    return <ScatterRegressionChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "singleAxisScatter") {
+    return <SingleAxisScatterChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "scatterMatrix") {
+    return <ScatterMatrixChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "hexbin") {
+    return <HexbinChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "polarHeatmap") {
+    return <PolarHeatmapChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "circularGraph") {
+    return <CircularGraphChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "radialTree") {
+    return <RadialTreeChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "ringGauge") {
+    return <RingGaugeChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "pictorialBar") {
+    return <PictorialBarChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "themeRiver") {
+    return <ThemeRiverChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "matrix") {
+    return <MatrixChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "cyclePlot") {
+    return <CyclePlotChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "scatter3d") {
+    return <Scatter3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "line3d") {
+    return <Line3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "surface3d") {
+    return <Surface3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "bar3dGrid") {
+    return <Bar3DGridChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "globe3d") {
+    return <Globe3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "flowGL") {
+    return <FlowFieldChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
   }
 
   return (
@@ -1261,6 +1362,360 @@ export function extractChartSpec(
       ...(extractedBrush !== undefined ? { brush: extractedBrush } : {}),
       ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
       ...(typeof p.rangeSyncId === "string" ? { rangeSyncId: p.rangeSyncId } : {})
+    };
+  }
+
+  if (element.type === BumpChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "period";
+    const sample = data[0] ?? {};
+    const keys =
+      Array.isArray(p.seriesFields) && p.seriesFields.length > 0
+        ? (p.seriesFields as readonly string[])
+        : Object.keys(sample).filter((k) => k !== xField && typeof sample[k] === "number");
+    return {
+      ...(id ? { id } : {}),
+      kind: "bump",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: (keys.length > 0 ? keys : ["rank"]).map((k) => ({ id: k, mark: "bump", key: k }))
+    };
+  }
+
+  if (element.type === PolarLineChart) {
+    const angleField = typeof p.angleField === "string" ? p.angleField : "angle";
+    const radiusField = typeof p.radiusField === "string" ? p.radiusField : "radius";
+    return {
+      ...(id ? { id } : {}),
+      kind: "polarLine",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: angleField },
+      series: [{ id: radiusField, mark: "polarLine", key: radiusField }]
+    };
+  }
+
+  if (element.type === BarRaceChart) {
+    const cat = typeof p.categoryField === "string" ? p.categoryField : "name";
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    const frameField = typeof p.frameField === "string" ? p.frameField : "year";
+    return {
+      ...(id ? { id } : {}),
+      kind: "barRace",
+      ...(title ? { title } : {}),
+      frameField,
+      data,
+      x: { field: cat },
+      series: [{ id: val, mark: "barRace", key: val, categoryKey: cat }]
+    };
+  }
+
+  if (
+    element.type === HalfDonutChart ||
+    element.type === NestedPieChart ||
+    element.type === RingGaugeChart ||
+    element.type === PictorialBarChart
+  ) {
+    const firstRow = data[0];
+    const cat =
+      typeof p.categoryField === "string"
+        ? p.categoryField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name")
+          : "name";
+    const val =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => k !== cat && typeof firstRow[k] === "number") ?? "value")
+          : "value";
+    const kind =
+      element.type === HalfDonutChart
+        ? "halfDonut"
+        : element.type === NestedPieChart
+          ? "nestedPie"
+          : element.type === RingGaugeChart
+            ? "ringGauge"
+            : "pictorialBar";
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      ...(kind === "pictorialBar" &&
+      (p.variant === "hill" || p.variant === "dotted" || p.variant === "symbol")
+        ? { pictorialVariant: p.variant }
+        : {}),
+      data,
+      x: { field: cat },
+      series: [{ id: val, mark: kind, key: val, categoryKey: cat }]
+    };
+  }
+
+  if (element.type === EffectScatterChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    return {
+      ...(id ? { id } : {}),
+      kind: "effectScatter",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: yField,
+          mark: "effectScatter",
+          key: yField,
+          ...(typeof p.sizeField === "string" ? { sizeKey: p.sizeField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ScatterRegressionChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    return {
+      ...(id ? { id } : {}),
+      kind: "scatterRegression",
+      ...(title ? { title } : {}),
+      ...(typeof p.model === "string"
+        ? { regressionModel: p.model as ChartSpec["regressionModel"] }
+        : {}),
+      ...(typeof p.degree === "number" ? { regressionDegree: p.degree } : {}),
+      data,
+      x: { field: xField },
+      series: [{ id: yField, mark: "scatterRegression", key: yField }]
+    };
+  }
+
+  if (element.type === SingleAxisScatterChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "hour";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "singleAxisScatter",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: valField,
+          mark: "singleAxisScatter",
+          key: valField,
+          ...(typeof p.rowField === "string" ? { yField: p.rowField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ScatterMatrixChart) {
+    const sample = data[0] ?? {};
+    const dims =
+      Array.isArray(p.dimensions) && p.dimensions.length >= 2
+        ? (p.dimensions as readonly string[])
+        : Object.keys(sample).filter(
+            (k) => k !== p.categoryField && typeof sample[k] === "number"
+          );
+    const firstDim = dims[0] ?? "x";
+    return {
+      ...(id ? { id } : {}),
+      kind: "scatterMatrix",
+      ...(title ? { title } : {}),
+      ...(dims.length >= 2 ? { matrixDimensions: dims } : {}),
+      data,
+      x: { field: firstDim },
+      series: (dims.length > 0 ? dims : ["y"]).map((d) => ({
+        id: d,
+        mark: "scatterMatrix",
+        key: d,
+        ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+      }))
+    };
+  }
+
+  if (element.type === HexbinChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    return {
+      ...(id ? { id } : {}),
+      kind: "hexbin",
+      ...(title ? { title } : {}),
+      ...(typeof p.hexRadius === "number" ? { hexRadius: p.hexRadius } : {}),
+      data,
+      x: { field: xField },
+      series: [{ id: yField, mark: "hexbin", key: yField }]
+    };
+  }
+
+  if (element.type === PolarHeatmapChart) {
+    const angleField = typeof p.angleField === "string" ? p.angleField : "angle";
+    const radiusField = typeof p.radiusField === "string" ? p.radiusField : "radius";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "polarHeatmap",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: angleField },
+      series: [{ id: valField, mark: "polarHeatmap", key: valField, yField: radiusField }]
+    };
+  }
+
+  if (element.type === CircularGraphChart) {
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    const links = Array.isArray(p.links) ? p.links : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "circularGraph",
+      ...(title ? { title } : {}),
+      data: [],
+      graph: { nodes, links } as ChartSpec["graph"],
+      series: [{ id: "degree", mark: "circularGraph", key: "value" }]
+    };
+  }
+
+  if (element.type === RadialTreeChart) {
+    const hierarchyRoot = (p.root as ChartSpec["hierarchyRoot"]) ?? { name: "Root", children: [] };
+    return {
+      ...(id ? { id } : {}),
+      kind: "radialTree",
+      ...(title ? { title } : {}),
+      data: [],
+      hierarchyRoot,
+      series: [{ id: "value", mark: "radialTree", key: "value" }]
+    };
+  }
+
+  if (element.type === ThemeRiverChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "date";
+    const sample = data[0] ?? {};
+    const themeField = typeof p.themeField === "string" ? p.themeField : "theme";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    const isLong = sample[themeField] !== undefined && sample[valueField] !== undefined;
+    const keys = Array.isArray(p.seriesFields)
+      ? (p.seriesFields as readonly string[])
+      : isLong
+        ? [valueField]
+        : Object.keys(sample).filter((k) => k !== xField && typeof sample[k] === "number");
+    return {
+      ...(id ? { id } : {}),
+      kind: "themeRiver",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: (keys.length > 0 ? keys : [valueField]).map((k) => ({
+        id: k,
+        mark: "themeRiver",
+        key: k
+      }))
+    };
+  }
+
+  if (element.type === MatrixChart) {
+    const colField = typeof p.colField === "string" ? p.colField : "col";
+    const rowField = typeof p.rowField === "string" ? p.rowField : "row";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "matrix",
+      ...(title ? { title } : {}),
+      ...(p.cellMark === "heatmap" ||
+      p.cellMark === "bubble" ||
+      p.cellMark === "bar" ||
+      p.cellMark === "pie"
+        ? { matrixCellMark: p.cellMark }
+        : {}),
+      data,
+      x: { field: colField },
+      series: [{ id: valField, mark: "matrix", key: valField, yField: rowField }]
+    };
+  }
+
+  if (element.type === CyclePlotChart) {
+    const cycleField = typeof p.cycleField === "string" ? p.cycleField : "month";
+    const subField = typeof p.subField === "string" ? p.subField : "year";
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "cyclePlot",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: cycleField },
+      series: [{ id: valField, mark: "cyclePlot", key: valField, categoryKey: subField }]
+    };
+  }
+
+  if (
+    element.type === Scatter3DChart ||
+    element.type === Line3DChart ||
+    element.type === Surface3DChart ||
+    element.type === Bar3DGridChart
+  ) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    const zField = typeof p.zField === "string" ? p.zField : "z";
+    const kind =
+      element.type === Scatter3DChart
+        ? "scatter3d"
+        : element.type === Line3DChart
+          ? "line3d"
+          : element.type === Surface3DChart
+            ? "surface3d"
+            : "bar3dGrid";
+    return {
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      zField,
+      ...(typeof p.yawDeg === "number" ? { yawDeg: p.yawDeg } : {}),
+      ...(typeof p.pitchDeg === "number" ? { pitchDeg: p.pitchDeg } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: zField,
+          mark: kind,
+          key: zField,
+          yField,
+          ...(typeof p.sizeField === "string" ? { sizeKey: p.sizeField } : {}),
+          ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === Globe3DChart) {
+    const labelField = typeof p.labelField === "string" ? p.labelField : "city";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "traffic";
+    return {
+      ...(id ? { id } : {}),
+      kind: "globe3d",
+      ...(title ? { title } : {}),
+      ...(typeof p.centerLonDeg === "number" ? { centerLonDeg: p.centerLonDeg } : {}),
+      ...(typeof p.centerLatDeg === "number" ? { centerLatDeg: p.centerLatDeg } : {}),
+      ...(Array.isArray(p.flights)
+        ? { globeFlights: p.flights as ChartSpec["globeFlights"] }
+        : {}),
+      ...(Array.isArray(p.features)
+        ? { geoFeatures: p.features as ChartSpec["geoFeatures"] }
+        : {}),
+      data,
+      x: { field: labelField },
+      series: [{ id: valueField, mark: "globe3d", key: valueField }]
+    };
+  }
+
+  if (element.type === FlowFieldChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    const vxField = typeof p.vxField === "string" ? p.vxField : "vx";
+    return {
+      ...(id ? { id } : {}),
+      kind: "flowGL",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [{ id: "speed", mark: "flowGL", key: vxField, yField }]
     };
   }
 

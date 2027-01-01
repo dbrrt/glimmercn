@@ -764,3 +764,610 @@ export function buildGanttTimeColumns(
 
   return { superColumns, subColumns };
 }
+
+export type RegressionModelType = "linear" | "polynomial" | "exponential" | "logarithmic";
+
+export interface RegressionResult {
+  readonly model: RegressionModelType;
+  readonly coefficients: readonly number[];
+  readonly rSquared: number;
+  readonly equation: string;
+  readonly predict: (x: number) => number;
+  readonly curvePoints: readonly { readonly x: number; readonly y: number }[];
+}
+
+function solveLinearSystem(matrix: number[][], rhs: number[]): number[] {
+  const n = rhs.length;
+  const aug: number[][] = matrix.map((row, i) => [...row, rhs[i] ?? 0]);
+
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let maxAbs = Math.abs(aug[col]?.[col] ?? 0);
+    for (let row = col + 1; row < n; row++) {
+      const candidate = Math.abs(aug[row]?.[col] ?? 0);
+      if (candidate > maxAbs) {
+        maxAbs = candidate;
+        pivotRow = row;
+      }
+    }
+    if (pivotRow !== col) {
+      const tmp = aug[col]!;
+      aug[col] = aug[pivotRow]!;
+      aug[pivotRow] = tmp;
+    }
+    const pivot = aug[col]?.[col] ?? 0;
+    if (Math.abs(pivot) < 1e-12) continue;
+
+    for (let j = col; j <= n; j++) {
+      aug[col]![j] = (aug[col]?.[j] ?? 0) / pivot;
+    }
+    for (let row = 0; row < n; row++) {
+      if (row === col) continue;
+      const factor = aug[row]?.[col] ?? 0;
+      if (factor === 0) continue;
+      for (let j = col; j <= n; j++) {
+        aug[row]![j] = (aug[row]?.[j] ?? 0) - factor * (aug[col]?.[j] ?? 0);
+      }
+    }
+  }
+
+  return aug.map((row) => {
+    const v = row[n] ?? 0;
+    return Number.isFinite(v) ? v : 0;
+  });
+}
+
+function fitLeastSquaresLine(xs: readonly number[], ys: readonly number[]): [number, number] {
+  const n = xs.length;
+  if (n === 0) return [0, 0];
+  if (n === 1) return [ys[0] ?? 0, 0];
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += xs[i] ?? 0;
+    sumY += ys[i] ?? 0;
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = (xs[i] ?? 0) - meanX;
+    num += dx * ((ys[i] ?? 0) - meanY);
+    den += dx * dx;
+  }
+  const slope = Math.abs(den) < 1e-12 ? 0 : num / den;
+  const intercept = meanY - slope * meanX;
+  return [intercept, slope];
+}
+
+export function computeRegressionCurve(
+  points: readonly { readonly x: number; readonly y: number }[],
+  opts?: {
+    readonly model?: RegressionModelType;
+    readonly degree?: number;
+    readonly sampleCount?: number;
+    readonly domain?: readonly [number, number];
+  }
+): RegressionResult {
+  const model = opts?.model ?? "linear";
+  const degree = Math.max(1, Math.min(6, Math.round(opts?.degree ?? 2)));
+  const sampleCount = Math.max(8, Math.min(240, Math.round(opts?.sampleCount ?? 64)));
+  const valid = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+
+  if (valid.length === 0) {
+    return {
+      model,
+      coefficients: [0, 0],
+      rSquared: 0,
+      equation: "y = 0",
+      predict: () => 0,
+      curvePoints: []
+    };
+  }
+
+  let predict: (x: number) => number;
+  let coefficients: number[];
+  let equation: string;
+
+  if (model === "exponential") {
+    const pos = valid.filter((p) => p.y > 0);
+    const usePts = pos.length >= 2 ? pos : valid;
+    const xs = usePts.map((p) => p.x);
+    const lnYs = usePts.map((p) => Math.log(Math.max(1e-9, Math.abs(p.y))));
+    const [lnA, b] = fitLeastSquaresLine(xs, lnYs);
+    const a = Math.exp(lnA);
+    coefficients = [a, b];
+    predict = (x) => a * Math.exp(b * x);
+    equation = `y = ${a.toFixed(2)}·e^(${b.toFixed(3)}x)`;
+  } else if (model === "logarithmic") {
+    const pos = valid.filter((p) => p.x > 0);
+    const usePts = pos.length >= 2 ? pos : valid;
+    const lnXs = usePts.map((p) => Math.log(Math.max(1e-9, Math.abs(p.x))));
+    const ys = usePts.map((p) => p.y);
+    const [a, b] = fitLeastSquaresLine(lnXs, ys);
+    coefficients = [a, b];
+    predict = (x) => a + b * Math.log(Math.max(1e-9, Math.abs(x)));
+    const sign = b >= 0 ? "+" : "-";
+    equation = `y = ${a.toFixed(2)} ${sign} ${Math.abs(b).toFixed(2)}·ln(x)`;
+  } else if (model === "polynomial") {
+    const m = degree + 1;
+    const xtx: number[][] = Array.from({ length: m }, () => Array.from({ length: m }, () => 0));
+    const xty: number[] = Array.from({ length: m }, () => 0);
+    for (const p of valid) {
+      const xp: number[] = [1];
+      for (let k = 1; k < 2 * m; k++) {
+        xp.push((xp[k - 1] ?? 1) * p.x);
+      }
+      for (let r = 0; r < m; r++) {
+        for (let c = 0; c < m; c++) {
+          xtx[r]![c] = (xtx[r]?.[c] ?? 0) + (xp[r + c] ?? 0);
+        }
+        xty[r] = (xty[r] ?? 0) + p.y * (xp[r] ?? 0);
+      }
+    }
+    coefficients = solveLinearSystem(xtx, xty);
+    predict = (x) => {
+      let acc = 0;
+      let xPow = 1;
+      for (const c of coefficients) {
+        acc += c * xPow;
+        xPow *= x;
+      }
+      return acc;
+    };
+    const terms = coefficients
+      .map((c, idx) => {
+        if (idx === 0) return c.toFixed(2);
+        const sign = c >= 0 ? "+" : "-";
+        const absC = Math.abs(c).toFixed(idx >= 2 ? 3 : 2);
+        return idx === 1 ? `${sign} ${absC}x` : `${sign} ${absC}x^${idx}`;
+      })
+      .join(" ");
+    equation = `y = ${terms}`;
+  } else {
+    const [a, b] = fitLeastSquaresLine(
+      valid.map((p) => p.x),
+      valid.map((p) => p.y)
+    );
+    coefficients = [a, b];
+    predict = (x) => a + b * x;
+    const sign = b >= 0 ? "+" : "-";
+    equation = `y = ${b.toFixed(2)}x ${sign} ${Math.abs(a).toFixed(2)}`;
+  }
+
+  const meanY = valid.reduce((acc, p) => acc + p.y, 0) / valid.length;
+  let ssTot = 0;
+  let ssRes = 0;
+  for (const p of valid) {
+    const pred = predict(p.x);
+    ssTot += (p.y - meanY) ** 2;
+    ssRes += (p.y - pred) ** 2;
+  }
+  const rSquared = ssTot < 1e-12 ? 1 : Math.max(0, Math.min(1, 1 - ssRes / ssTot));
+
+  let minX = opts?.domain?.[0] ?? Infinity;
+  let maxX = opts?.domain?.[1] ?? -Infinity;
+  if (!opts?.domain) {
+    for (const p of valid) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+    }
+  }
+  if (model === "logarithmic" && minX <= 0) {
+    minX = Math.max(1e-3, Math.min(...valid.filter((p) => p.x > 0).map((p) => p.x), 0.1));
+  }
+  const spanX = maxX - minX;
+  const curvePoints: { readonly x: number; readonly y: number }[] = [];
+  if (spanX <= 0) {
+    curvePoints.push({ x: minX, y: predict(minX) });
+  } else {
+    for (let i = 0; i < sampleCount; i++) {
+      const x = minX + (i / (sampleCount - 1)) * spanX;
+      const y = predict(x);
+      if (Number.isFinite(y)) {
+        curvePoints.push({ x, y });
+      }
+    }
+  }
+
+  return { model, coefficients, rSquared, equation, predict, curvePoints };
+}
+
+export interface HexbinCell<T = unknown> {
+  readonly q: number;
+  readonly r: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly count: number;
+  readonly totalWeight: number;
+  readonly points: readonly T[];
+  readonly path: string;
+}
+
+export function buildHexagonPath(cx: number, cy: number, radius: number): string {
+  const verts: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (60 * i - 30);
+    const vx = cx + radius * Math.cos(angle);
+    const vy = cy + radius * Math.sin(angle);
+    verts.push(`${i === 0 ? "M" : "L"}${vx.toFixed(2)},${vy.toFixed(2)}`);
+  }
+  verts.push("Z");
+  return verts.join(" ");
+}
+
+export function computeHexbinLayout<T>(
+  items: readonly T[],
+  opts: {
+    readonly getX: (item: T, index: number) => number;
+    readonly getY: (item: T, index: number) => number;
+    readonly getWeight?: (item: T, index: number) => number;
+    readonly radius?: number;
+    readonly originX?: number;
+    readonly originY?: number;
+  }
+): {
+  readonly cells: readonly HexbinCell<T>[];
+  readonly maxCount: number;
+  readonly maxWeight: number;
+  readonly radius: number;
+} {
+  const radius = Math.max(4, opts.radius ?? 18);
+  const ox = opts.originX ?? 0;
+  const oy = opts.originY ?? 0;
+  const sqrt3 = Math.sqrt(3);
+
+  const buckets = new Map<
+    string,
+    { q: number; r: number; count: number; totalWeight: number; points: T[] }
+  >();
+
+  items.forEach((item, index) => {
+    const px = opts.getX(item, index) - ox;
+    const py = opts.getY(item, index) - oy;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+
+    // Pointy-top pixel-to-axial conversion + cube rounding
+    const qFrac = ((sqrt3 / 3) * px - (1 / 3) * py) / radius;
+    const rFrac = ((2 / 3) * py) / radius;
+    const sFrac = -qFrac - rFrac;
+
+    let qRound = Math.round(qFrac);
+    let rRound = Math.round(rFrac);
+    const sRound = Math.round(sFrac);
+
+    const qDiff = Math.abs(qRound - qFrac);
+    const rDiff = Math.abs(rRound - rFrac);
+    const sDiff = Math.abs(sRound - sFrac);
+
+    if (qDiff > rDiff && qDiff > sDiff) {
+      qRound = -rRound - sRound;
+    } else if (rDiff > sDiff) {
+      rRound = -qRound - sRound;
+    }
+
+    const key = `${qRound}:${rRound}`;
+    const w = opts.getWeight ? opts.getWeight(item, index) : 1;
+    const weight = Number.isFinite(w) ? w : 1;
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.totalWeight += weight;
+      existing.points.push(item);
+    } else {
+      buckets.set(key, {
+        q: qRound,
+        r: rRound,
+        count: 1,
+        totalWeight: weight,
+        points: [item]
+      });
+    }
+  });
+
+  let maxCount = 0;
+  let maxWeight = 0;
+  const cells: HexbinCell<T>[] = [];
+  for (const b of buckets.values()) {
+    const cx = ox + radius * sqrt3 * (b.q + b.r / 2);
+    const cy = oy + radius * 1.5 * b.r;
+    if (b.count > maxCount) maxCount = b.count;
+    if (b.totalWeight > maxWeight) maxWeight = b.totalWeight;
+    cells.push({
+      q: b.q,
+      r: b.r,
+      cx,
+      cy,
+      count: b.count,
+      totalWeight: b.totalWeight,
+      points: b.points,
+      path: buildHexagonPath(cx, cy, radius * 0.94)
+    });
+  }
+
+  return { cells, maxCount, maxWeight, radius };
+}
+
+export interface Projected3DPoint {
+  readonly sx: number;
+  readonly sy: number;
+  readonly depth: number;
+}
+
+export interface Projector3D {
+  readonly project: (nx: number, ny: number, nz: number) => Projected3DPoint;
+  readonly boxCorners: readonly Projected3DPoint[];
+  readonly backEdges: readonly [Projected3DPoint, Projected3DPoint][];
+  readonly frontEdges: readonly [Projected3DPoint, Projected3DPoint][];
+}
+
+/**
+ * Orthographic 3D box projector for normalized coordinates `(nx, ny, nz)` in `[0, 1]`,
+ * where `nx` and `ny` span the horizontal floor plane and `nz` is vertical elevation.
+ */
+export function create3DProjector(opts: {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly scale: number;
+  readonly yawDeg?: number;
+  readonly pitchDeg?: number;
+  readonly verticalRatio?: number;
+}): Projector3D {
+  const yaw = ((opts.yawDeg ?? -38) * Math.PI) / 180;
+  const pitch = ((opts.pitchDeg ?? 26) * Math.PI) / 180;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const vRatio = opts.verticalRatio ?? 0.82;
+  const s = opts.scale;
+
+  const project = (nx: number, ny: number, nz: number): Projected3DPoint => {
+    const x = nx - 0.5;
+    const y = ny - 0.5;
+    const z = (nz - 0.5) * vRatio;
+
+    const rx = x * cosY - y * sinY;
+    const ry = x * sinY + y * cosY;
+
+    const screenX = opts.centerX + rx * s;
+    const screenY = opts.centerY + (ry * sinP - z * cosP) * s;
+    const depth = -(ry * cosP + z * sinP);
+    return { sx: screenX, sy: screenY, depth };
+  };
+
+  // 8 unit cube vertices: bit0=nx, bit1=ny, bit2=nz
+  const corners: Projected3DPoint[] = [
+    project(0, 0, 0),
+    project(1, 0, 0),
+    project(0, 1, 0),
+    project(1, 1, 0),
+    project(0, 0, 1),
+    project(1, 0, 1),
+    project(0, 1, 1),
+    project(1, 1, 1)
+  ];
+
+  const edgePairs: readonly [number, number][] = [
+    [0, 1],
+    [0, 2],
+    [1, 3],
+    [2, 3],
+    [4, 5],
+    [4, 6],
+    [5, 7],
+    [6, 7],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7]
+  ];
+
+  // Nearest corner sits strictly in front of the unit volume; the other 9 edges lie on back faces & silhouette
+  let nearestIdx = 0;
+  let minDepth = Infinity;
+  corners.forEach((c, idx) => {
+    if (c.depth < minDepth) {
+      minDepth = c.depth;
+      nearestIdx = idx;
+    }
+  });
+
+  const backEdges: [Projected3DPoint, Projected3DPoint][] = [];
+  const frontEdges: [Projected3DPoint, Projected3DPoint][] = [];
+  for (const [a, b] of edgePairs) {
+    const pa = corners[a]!;
+    const pb = corners[b]!;
+    if (a === nearestIdx || b === nearestIdx) {
+      frontEdges.push([pa, pb]);
+    } else {
+      backEdges.push([pa, pb]);
+    }
+  }
+
+  return { project, boxCorners: corners, backEdges, frontEdges };
+}
+
+export interface GlobeProjectedPoint {
+  readonly sx: number;
+  readonly sy: number;
+  readonly visible: boolean;
+  readonly cosC: number;
+}
+
+export function projectGlobePoint(
+  lonDeg: number,
+  latDeg: number,
+  opts: {
+    readonly cx: number;
+    readonly cy: number;
+    readonly radius: number;
+    readonly centerLonDeg?: number;
+    readonly centerLatDeg?: number;
+    readonly altitudeRatio?: number;
+  }
+): GlobeProjectedPoint {
+  const deg2rad = Math.PI / 180;
+  const lam = lonDeg * deg2rad;
+  const phi = latDeg * deg2rad;
+  const lam0 = (opts.centerLonDeg ?? 15) * deg2rad;
+  const phi0 = (opts.centerLatDeg ?? 20) * deg2rad;
+  const r = opts.radius * (1 + (opts.altitudeRatio ?? 0));
+
+  const sinPhi = Math.sin(phi);
+  const cosPhi = Math.cos(phi);
+  const sinPhi0 = Math.sin(phi0);
+  const cosPhi0 = Math.cos(phi0);
+  const dLam = lam - lam0;
+  const cosDLam = Math.cos(dLam);
+  const sinDLam = Math.sin(dLam);
+
+  const cosC = sinPhi0 * sinPhi + cosPhi0 * cosPhi * cosDLam;
+  const sx = opts.cx + r * cosPhi * sinDLam;
+  const sy = opts.cy - r * (cosPhi0 * sinPhi - sinPhi0 * cosPhi * cosDLam);
+
+  return {
+    sx,
+    sy,
+    visible: cosC >= -0.02,
+    cosC
+  };
+}
+
+export function globeGreatCircleArc(
+  fromLonLat: readonly [number, number],
+  toLonLat: readonly [number, number],
+  opts: {
+    readonly cx: number;
+    readonly cy: number;
+    readonly radius: number;
+    readonly centerLonDeg?: number;
+    readonly centerLatDeg?: number;
+    readonly maxAltitudeRatio?: number;
+    readonly steps?: number;
+  }
+): readonly GlobeProjectedPoint[] {
+  const deg2rad = Math.PI / 180;
+  const rad2deg = 180 / Math.PI;
+  const steps = Math.max(8, Math.min(96, opts.steps ?? 28));
+  const maxAlt = opts.maxAltitudeRatio ?? 0.16;
+
+  const toVec = (lonD: number, latD: number): [number, number, number] => {
+    const lo = lonD * deg2rad;
+    const la = latD * deg2rad;
+    return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+  };
+
+  const v0 = toVec(fromLonLat[0], fromLonLat[1]);
+  const v1 = toVec(toLonLat[0], toLonLat[1]);
+  const dot = Math.max(-1, Math.min(1, v0[0] * v1[0] + v0[1] * v1[1] + v0[2] * v1[2]));
+  const omega = Math.acos(dot);
+  const sinOmega = Math.sin(omega);
+
+  const out: GlobeProjectedPoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    let vx: number;
+    let vy: number;
+    let vz: number;
+    if (sinOmega < 1e-6) {
+      vx = v0[0] * (1 - t) + v1[0] * t;
+      vy = v0[1] * (1 - t) + v1[1] * t;
+      vz = v0[2] * (1 - t) + v1[2] * t;
+    } else {
+      const a = Math.sin((1 - t) * omega) / sinOmega;
+      const b = Math.sin(t * omega) / sinOmega;
+      vx = a * v0[0] + b * v1[0];
+      vy = a * v0[1] + b * v1[1];
+      vz = a * v0[2] + b * v1[2];
+    }
+    const len = Math.hypot(vx, vy, vz) || 1;
+    const lat = Math.asin(vz / len) * rad2deg;
+    const lon = Math.atan2(vy / len, vx / len) * rad2deg;
+    const lift = Math.sin(Math.PI * t) * maxAlt;
+    out.push(
+      projectGlobePoint(lon, lat, {
+        cx: opts.cx,
+        cy: opts.cy,
+        radius: opts.radius,
+        ...(opts.centerLonDeg !== undefined ? { centerLonDeg: opts.centerLonDeg } : {}),
+        ...(opts.centerLatDeg !== undefined ? { centerLatDeg: opts.centerLatDeg } : {}),
+        altitudeRatio: lift
+      })
+    );
+  }
+  return out;
+}
+
+export interface StreamlineTrail {
+  readonly points: readonly { readonly x: number; readonly y: number; readonly speed: number }[];
+  readonly meanSpeed: number;
+}
+
+export function computeStreamlineTrails(opts: {
+  readonly width: number;
+  readonly height: number;
+  readonly cols?: number;
+  readonly rows?: number;
+  readonly steps?: number;
+  readonly stepSize?: number;
+  readonly sampleVelocity: (nx: number, ny: number) => readonly [number, number];
+}): {
+  readonly trails: readonly StreamlineTrail[];
+  readonly maxSpeed: number;
+} {
+  const cols = Math.max(4, opts.cols ?? 14);
+  const rows = Math.max(3, opts.rows ?? 10);
+  const steps = Math.max(4, opts.steps ?? 16);
+  const stepSize = Math.max(2, opts.stepSize ?? Math.min(opts.width, opts.height) * 0.022);
+  const w = Math.max(1, opts.width);
+  const h = Math.max(1, opts.height);
+
+  let maxSpeed = 0;
+  const trails: StreamlineTrail[] = [];
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      // Stagger alternate rows for organic fluid coverage
+      const jitterX = (r % 2) * 0.5;
+      let px = ((c + 0.5 + jitterX * 0.5) / cols) * w;
+      let py = ((r + 0.5) / rows) * h;
+
+      const pts: { readonly x: number; readonly y: number; readonly speed: number }[] = [];
+      let speedSum = 0;
+
+      for (let s = 0; s < steps; s++) {
+        if (px < 0 || px > w || py < 0 || py > h) break;
+        const [vx, vy] = opts.sampleVelocity(px / w, py / h);
+        const speed = Math.hypot(vx, vy);
+        if (!Number.isFinite(speed) || speed < 1e-6) break;
+        if (speed > maxSpeed) maxSpeed = speed;
+        pts.push({ x: px, y: py, speed });
+        speedSum += speed;
+
+        const ux = vx / speed;
+        const uy = vy / speed;
+        const midX = px + ux * stepSize * 0.5;
+        const midY = py + uy * stepSize * 0.5;
+        const [mvx, mvy] = opts.sampleVelocity(
+          Math.max(0, Math.min(1, midX / w)),
+          Math.max(0, Math.min(1, midY / h))
+        );
+        const mSpeed = Math.hypot(mvx, mvy) || 1;
+        px += (mvx / mSpeed) * stepSize;
+        py += (mvy / mSpeed) * stepSize;
+      }
+
+      if (pts.length >= 2) {
+        trails.push({
+          points: pts,
+          meanSpeed: speedSum / pts.length
+        });
+      }
+    }
+  }
+
+  return { trails, maxSpeed: maxSpeed || 1 };
+}
+
