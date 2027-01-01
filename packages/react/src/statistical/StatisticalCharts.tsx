@@ -2840,3 +2840,547 @@ export function RaincloudChart<TDatum = Record<string, unknown>>(
     </ChartRoot>
   );
 }
+
+/* ============================================================================
+ * 10. QuadrantChart — 4-Quadrant Strategic Matrix (X / Y / Optional Size & Category)
+ * ========================================================================== */
+
+export interface QuadrantCornerLabels {
+  readonly topRight?: string;
+  readonly topLeft?: string;
+  readonly bottomLeft?: string;
+  readonly bottomRight?: string;
+}
+
+export interface QuadrantChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly xField?: (keyof TDatum & string) | string;
+  readonly yField?: (keyof TDatum & string) | string;
+  readonly sizeField?: (keyof TDatum & string) | string;
+  readonly categoryField?: (keyof TDatum & string) | string;
+  readonly labelField?: (keyof TDatum & string) | string;
+  readonly xThreshold?: number;
+  readonly yThreshold?: number;
+  readonly quadrantLabels?: QuadrantCornerLabels;
+  readonly showLabels?: boolean;
+  readonly xLabel?: string;
+  readonly yLabel?: string;
+  readonly xFormat?: ValueFormatPreset;
+  readonly yFormat?: ValueFormatPreset;
+  readonly sizeFormat?: ValueFormatPreset;
+  readonly minRadius?: number;
+  readonly maxRadius?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+export function QuadrantChart<TDatum = Record<string, unknown>>(
+  props: QuadrantChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 400 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const sample = (props.data[0] ?? {}) as Record<string, unknown>;
+  const numericCols = Object.keys(sample).filter((k) => typeof sample[k] === "number");
+  const stringCols = Object.keys(sample).filter((k) => typeof sample[k] === "string");
+
+  const xField =
+    props.xField ??
+    props._specOverride?.x?.field ??
+    numericCols[0] ??
+    "x";
+  const yField =
+    props.yField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : numericCols[1] ?? numericCols[0] ?? "y");
+  const sizeField = props.sizeField ?? props._specOverride?.series[0]?.sizeKey;
+  const catField = props.categoryField ?? props._specOverride?.series[0]?.categoryKey;
+  const labelField = props.labelField ?? stringCols.find((k) => k !== catField) ?? stringCols[0];
+
+  const xFmt = props.xFormat ?? props._specOverride?.x?.format ?? "compact";
+  const yAxisOverride = Array.isArray(props._specOverride?.y)
+    ? props._specOverride?.y[0]
+    : props._specOverride?.y;
+  const yFmt = props.yFormat ?? yAxisOverride?.format ?? "compact";
+  const sizeFmt = props.sizeFormat ?? "compact";
+
+  const qLabels: Required<QuadrantCornerLabels> = {
+    topRight: props.quadrantLabels?.topRight ?? props._specOverride?.quadrantLabels?.topRight ?? "Leaders",
+    topLeft: props.quadrantLabels?.topLeft ?? props._specOverride?.quadrantLabels?.topLeft ?? "Challengers",
+    bottomRight: props.quadrantLabels?.bottomRight ?? props._specOverride?.quadrantLabels?.bottomRight ?? "Visionaries",
+    bottomLeft: props.quadrantLabels?.bottomLeft ?? props._specOverride?.quadrantLabels?.bottomLeft ?? "Niche Players"
+  };
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "quadrant",
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        ...(props.xThreshold !== undefined ? { xThreshold: props.xThreshold } : {}),
+        ...(props.yThreshold !== undefined ? { yThreshold: props.yThreshold } : {}),
+        quadrantLabels: qLabels,
+        data: props.data,
+        x: {
+          field: xField,
+          ...(props.xLabel ? { label: props.xLabel } : {}),
+          format: xFmt
+        },
+        y: {
+          field: yField,
+          ...(props.yLabel ? { label: props.yLabel } : {}),
+          format: yFmt
+        },
+        series: [
+          {
+            id: yField,
+            mark: "quadrant",
+            key: yField,
+            ...(sizeField ? { sizeKey: sizeField } : {}),
+            ...(catField ? { categoryKey: catField } : {}),
+            label: props.yLabel ?? humanizeKey(yField),
+            format: yFmt
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      props.title,
+      props.description,
+      props.xThreshold,
+      props.yThreshold,
+      props.data,
+      props.xLabel,
+      props.yLabel,
+      xField,
+      yField,
+      sizeField,
+      catField,
+      xFmt,
+      yFmt,
+      qLabels.topRight,
+      qLabels.topLeft,
+      qLabels.bottomRight,
+      qLabels.bottomLeft
+    ]
+  );
+
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        hasLeftAxis: true,
+        hasBottomAxis: true,
+        hasBottomAxisLabel: Boolean(props.xLabel ?? spec.x?.label)
+      }),
+    [width, height, props.xLabel, spec.x?.label]
+  );
+
+  const points = useMemo(() => {
+    const out: {
+      index: number;
+      x: number;
+      y: number;
+      s: number;
+      cat: string;
+      name: string;
+    }[] = [];
+    props.data.forEach((row, idx) => {
+      const rec = row as Record<string, unknown>;
+      const xv = rec?.[xField];
+      const yv = rec?.[yField];
+      if (!isFiniteNumber(xv) || !isFiniteNumber(yv)) return;
+      const sv = sizeField && isFiniteNumber(rec?.[sizeField]) ? Math.max(0, rec[sizeField] as number) : 1;
+      const cat = catField ? String(rec?.[catField] ?? "All") : "All";
+      const name = labelField ? String(rec?.[labelField] ?? `#${idx + 1}`) : `#${idx + 1}`;
+      out.push({ index: idx, x: xv, y: yv, s: sv, cat, name });
+    });
+    return out;
+  }, [props.data, xField, yField, sizeField, catField, labelField]);
+
+  const categories = useMemo(() => {
+    const seen: string[] = [];
+    for (const p of points) {
+      if (!seen.includes(p.cat)) seen.push(p.cat);
+    }
+    return seen.length > 0 ? seen : ["All"];
+  }, [points]);
+
+  const xExt = extent(points, (p) => p.x) ?? [0, 100];
+  const yExt = extent(points, (p) => p.y) ?? [0, 100];
+  const sExt = extent(points, (p) => p.s) ?? [1, 1];
+
+  const xMid =
+    props.xThreshold ??
+    props._specOverride?.xThreshold ??
+    (xExt[0] + xExt[1]) / 2;
+  const yMid =
+    props.yThreshold ??
+    props._specOverride?.yThreshold ??
+    (yExt[0] + yExt[1]) / 2;
+
+  const xSpan = Math.max(1e-6, Math.max(xExt[1], xMid) - Math.min(xExt[0], xMid));
+  const ySpan = Math.max(1e-6, Math.max(yExt[1], yMid) - Math.min(yExt[0], yMid));
+  const xDomMin = Math.min(xExt[0], xMid) - xSpan * 0.1;
+  const xDomMax = Math.max(xExt[1], xMid) + xSpan * 0.1;
+  const yDomMin = Math.min(yExt[0], yMid) - ySpan * 0.12;
+  const yDomMax = Math.max(yExt[1], yMid) + ySpan * 0.12;
+
+  const xScale = scaleLinear({
+    domain: [xDomMin, xDomMax],
+    range: [0, viewport.plotBox.width],
+    nice: true
+  });
+  const yScale = scaleLinear({
+    domain: [yDomMin, yDomMax],
+    range: [viewport.plotBox.height, 0],
+    nice: true
+  });
+  const rScale = scaleSqrt({
+    domain: [Math.max(0, sExt[0]), Math.max(sExt[0] + 1e-6, sExt[1])],
+    range: [props.minRadius ?? 6, props.maxRadius ?? (sizeField ? 20 : 6)]
+  });
+
+  const xTicks: ComputedTick[] = xScale.ticks(5).map((v) => ({
+    key: String(v),
+    coord: xScale(v),
+    label: formatValue(v, xFmt)
+  }));
+  const yTicks: ComputedTick[] = yScale.ticks(5).map((v) => ({
+    key: String(v),
+    coord: yScale(v),
+    label: formatValue(v, yFmt)
+  }));
+
+  const classifyQuadrant = (x: number, y: number): string => {
+    if (x >= xMid && y >= yMid) return qLabels.topRight;
+    if (x < xMid && y >= yMid) return qLabels.topLeft;
+    if (x >= xMid && y < yMid) return qLabels.bottomRight;
+    return qLabels.bottomLeft;
+  };
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="quadrant"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={points.length}
+      seriesCount={categories.length}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(idx) => {
+        const pt = points[idx];
+        if (!pt) return null;
+        const cIdx = Math.max(0, categories.indexOf(pt.cat));
+        const col = themeTokens.palette[cIdx % themeTokens.palette.length] ?? "#2563eb";
+        return {
+          xLabel: `${pt.name} · ${classifyQuadrant(pt.x, pt.y)}`,
+          px: viewport.plotBox.x + xScale(pt.x),
+          py: viewport.plotBox.y + yScale(pt.y),
+          items: [
+            {
+              seriesId: xField,
+              label: props.xLabel ?? humanizeKey(xField),
+              color: col,
+              value: pt.x,
+              formattedValue: formatValue(pt.x, xFmt)
+            },
+            {
+              seriesId: yField,
+              label: props.yLabel ?? humanizeKey(yField),
+              color: col,
+              value: pt.y,
+              formattedValue: formatValue(pt.y, yFmt)
+            },
+            ...(sizeField
+              ? [
+                  {
+                    seriesId: sizeField,
+                    label: humanizeKey(sizeField),
+                    color: col,
+                    value: pt.s,
+                    formattedValue: formatValue(pt.s, sizeFmt)
+                  }
+                ]
+              : [])
+          ]
+        };
+      }}
+      footerSlot={
+        catField
+          ? (ctx) => (
+              <RenderLegendBar
+                items={categories.map((c, idx) => ({
+                  id: c,
+                  label: c,
+                  color: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
+                }))}
+                hiddenSeries={ctx.hiddenSeries}
+                onToggle={ctx.toggleSeries}
+                onHover={ctx.setHighlightedSeriesId}
+                theme={themeTokens}
+              />
+            )
+          : undefined
+      }
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const pw = viewport.plotBox.width;
+        const ph = viewport.plotBox.height;
+        const splitX = Math.max(0, Math.min(pw, xScale(xMid)));
+        const splitY = Math.max(0, Math.min(ph, yScale(yMid)));
+
+        return (
+          <>
+            <RenderGrid
+              plotBox={viewport.plotBox}
+              xTicks={xTicks}
+              yTicks={yTicks}
+              horizontal
+              vertical
+              theme={themeTokens}
+            />
+            <RenderXAxis
+              plotBox={viewport.plotBox}
+              ticks={xTicks}
+              {...(props.xLabel ?? spec.x?.label ? { label: props.xLabel ?? spec.x?.label } : {})}
+              domainLabel={`${formatValue(xScale.domain()[0], xFmt)}..${formatValue(xScale.domain()[1], xFmt)}`}
+              theme={themeTokens}
+            />
+            <RenderYAxis
+              plotBox={viewport.plotBox}
+              orientation="left"
+              ticks={yTicks}
+              {...(props.yLabel ? { label: props.yLabel } : {})}
+              domainLabel={`${formatValue(yScale.domain()[0], yFmt)}..${formatValue(yScale.domain()[1], yFmt)}`}
+              theme={themeTokens}
+            />
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${pw},${ph}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              {/* 4 Quadrant Shaded Zones */}
+              <rect
+                data-glimmer-quadrant="top-left"
+                x={0}
+                y={0}
+                width={splitX}
+                height={splitY}
+                fill={themeTokens.palette[1] ?? "#7c3aed"}
+                fillOpacity={0.05}
+              />
+              <rect
+                data-glimmer-quadrant="top-right"
+                x={splitX}
+                y={0}
+                width={Math.max(0, pw - splitX)}
+                height={splitY}
+                fill={themeTokens.palette[0] ?? "#2563eb"}
+                fillOpacity={0.08}
+              />
+              <rect
+                data-glimmer-quadrant="bottom-left"
+                x={0}
+                y={splitY}
+                width={splitX}
+                height={Math.max(0, ph - splitY)}
+                fill={themeTokens.mutedForeground}
+                fillOpacity={0.04}
+              />
+              <rect
+                data-glimmer-quadrant="bottom-right"
+                x={splitX}
+                y={splitY}
+                width={Math.max(0, pw - splitX)}
+                height={Math.max(0, ph - splitY)}
+                fill={themeTokens.palette[2] ?? "#0d9488"}
+                fillOpacity={0.05}
+              />
+
+              {/* Threshold Split Crosshairs */}
+              <line
+                data-glimmer-role="quadrant-x-threshold"
+                x1={Number(splitX.toFixed(2))}
+                y1={0}
+                x2={Number(splitX.toFixed(2))}
+                y2={ph}
+                stroke={themeTokens.axisColor}
+                strokeWidth={1.4}
+                strokeDasharray="5 4"
+              />
+              <line
+                data-glimmer-role="quadrant-y-threshold"
+                x1={0}
+                y1={Number(splitY.toFixed(2))}
+                x2={pw}
+                y2={Number(splitY.toFixed(2))}
+                stroke={themeTokens.axisColor}
+                strokeWidth={1.4}
+                strokeDasharray="5 4"
+              />
+
+              {/* Quadrant Corner Labels */}
+              <text
+                x={8}
+                y={16}
+                fill={themeTokens.mutedForeground}
+                fontSize={10.5}
+                fontWeight={600}
+                pointerEvents="none"
+              >
+                {qLabels.topLeft}
+              </text>
+              <text
+                x={pw - 8}
+                y={16}
+                textAnchor="end"
+                fill={themeTokens.palette[0] ?? "#2563eb"}
+                fontSize={10.5}
+                fontWeight={700}
+                pointerEvents="none"
+              >
+                {qLabels.topRight}
+              </text>
+              <text
+                x={8}
+                y={ph - 8}
+                fill={themeTokens.mutedForeground}
+                fontSize={10.5}
+                fontWeight={600}
+                pointerEvents="none"
+              >
+                {qLabels.bottomLeft}
+              </text>
+              <text
+                x={pw - 8}
+                y={ph - 8}
+                textAnchor="end"
+                fill={themeTokens.mutedForeground}
+                fontSize={10.5}
+                fontWeight={600}
+                pointerEvents="none"
+              >
+                {qLabels.bottomRight}
+              </text>
+
+              {/* Points */}
+              <g data-glimmer-role="series" data-glimmer-series={yField} data-glimmer-mark="quadrant">
+                {points.map((pt) => {
+                  if (ctx.hiddenSeries.has(pt.cat)) return null;
+                  const cIdx = Math.max(0, categories.indexOf(pt.cat));
+                  const col = themeTokens.palette[cIdx % themeTokens.palette.length] ?? "#2563eb";
+                  const cx = xScale(pt.x);
+                  const cy = yScale(pt.y);
+                  const r = sizeField ? rScale(pt.s) : props.minRadius ?? 6;
+                  const dimmed =
+                    ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== pt.cat;
+                  const qName = classifyQuadrant(pt.x, pt.y);
+
+                  return (
+                    <g key={`quad-${pt.index}`} opacity={dimmed ? 0.25 : 1}>
+                      <circle
+                        data-glimmer-role="datum"
+                        data-glimmer-series={pt.cat}
+                        data-glimmer-index={pt.index}
+                        data-glimmer-x={pt.x}
+                        data-glimmer-y={pt.y}
+                        data-glimmer-quadrant-label={qName}
+                        cx={Number(cx.toFixed(2))}
+                        cy={Number(cy.toFixed(2))}
+                        r={Number(r.toFixed(2))}
+                        fill={col}
+                        fillOpacity={0.72}
+                        stroke={col}
+                        strokeWidth={1.6}
+                        style={{ cursor: "pointer" }}
+                        onPointerMove={() =>
+                          ctx.setInteraction({
+                            mode: "hovering",
+                            activeIndex: pt.index,
+                            focusedSeriesIndex: cIdx,
+                            activeXLabel: `${pt.name} · ${qName}`,
+                            pointerX: viewport.plotBox.x + cx,
+                            pointerY: viewport.plotBox.y + cy,
+                            items: [
+                              {
+                                seriesId: xField,
+                                label: props.xLabel ?? humanizeKey(xField),
+                                color: col,
+                                value: pt.x,
+                                formattedValue: formatValue(pt.x, xFmt)
+                              },
+                              {
+                                seriesId: yField,
+                                label: props.yLabel ?? humanizeKey(yField),
+                                color: col,
+                                value: pt.y,
+                                formattedValue: formatValue(pt.y, yFmt)
+                              },
+                              ...(sizeField
+                                ? [
+                                    {
+                                      seriesId: sizeField,
+                                      label: humanizeKey(sizeField),
+                                      color: col,
+                                      value: pt.s,
+                                      formattedValue: formatValue(pt.s, sizeFmt)
+                                    }
+                                  ]
+                                : [])
+                            ]
+                          })
+                        }
+                        onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                      />
+                      {(props.showLabels ?? points.length <= 24) && labelField ? (
+                        <text
+                          x={Number(cx.toFixed(2))}
+                          y={Number((cy - r - 4).toFixed(2))}
+                          textAnchor="middle"
+                          fill={themeTokens.foreground}
+                          fontSize={10}
+                          fontWeight={500}
+                          pointerEvents="none"
+                        >
+                          {pt.name}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          </>
+        );
+      }}
+    </ChartRoot>
+  );
+}

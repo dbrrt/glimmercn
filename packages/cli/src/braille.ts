@@ -281,6 +281,101 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
+  // Radial Column
+  if (spec.kind === "radialColumn") {
+    const cx = w / 2;
+    const cy = h / 2;
+    const rOuter = Math.min(w, h) * 0.45;
+    const rInner = rOuter * Math.max(0.15, Math.min(0.7, spec.innerRadiusRatio ?? 0.28));
+    const catField = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const nCats = Math.max(1, spec.data.length);
+    const nSeries = Math.max(1, spec.series.length);
+    const hasStack = spec.series.some((s) => Boolean(s.stackId));
+    const isNorm = spec.series.some((s) => s.stackOffset === "expand");
+    const isRev = Boolean(spec.reversed);
+
+    let maxVal = 1e-9;
+    if (isNorm) {
+      maxVal = 1;
+    } else if (hasStack) {
+      for (let i = 0; i < nCats; i++) {
+        let sum = 0;
+        for (const s of spec.series) {
+          sum += Math.max(0, readNum(spec.data[i]!, s.key, i) ?? 0);
+        }
+        if (sum > maxVal) maxVal = sum;
+      }
+    } else {
+      for (let i = 0; i < nCats; i++) {
+        for (const s of spec.series) {
+          const v = Math.max(0, readNum(spec.data[i]!, s.key, i) ?? 0);
+          if (v > maxVal) maxVal = v;
+        }
+      }
+    }
+
+    canvas.strokeCircle(cx, cy, rInner);
+    const stepAng = (Math.PI * 2) / nCats;
+    const colSpan = stepAng * 0.68;
+
+    for (let i = 0; i < nCats; i++) {
+      const baseStart = i * stepAng - Math.PI / 2 + (stepAng - colSpan) / 2;
+      if (hasStack) {
+        const catTotal = Math.max(
+          1e-9,
+          spec.series.reduce((acc, s) => acc + Math.max(0, readNum(spec.data[i]!, s.key, i) ?? 0), 0)
+        );
+        let runFrac = 0;
+        for (let sIdx = 0; sIdx < nSeries; sIdx++) {
+          const rawV = Math.max(0, readNum(spec.data[i]!, spec.series[sIdx]!.key, i) ?? 0);
+          const frac = isNorm ? rawV / catTotal : rawV / maxVal;
+          const f0 = runFrac;
+          const f1 = Math.min(1, runFrac + frac);
+          runFrac = f1;
+          const rad0 = isRev ? rOuter - f1 * (rOuter - rInner) : rInner + f0 * (rOuter - rInner);
+          const rad1 = isRev ? rOuter - f0 * (rOuter - rInner) : rInner + f1 * (rOuter - rInner);
+          const steps = Math.max(4, Math.ceil(colSpan * 14));
+          for (let r = rad0; r <= rad1; r += (sIdx % 2) + 1) {
+            for (let st = 0; st <= steps; st++) {
+              const ang = baseStart + (colSpan * st) / steps;
+              canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+            }
+          }
+        }
+      } else {
+        const subSpan = colSpan / nSeries;
+        for (let sIdx = 0; sIdx < nSeries; sIdx++) {
+          const rawV = Math.max(0, readNum(spec.data[i]!, spec.series[sIdx]!.key, i) ?? 0);
+          const frac = Math.min(1, rawV / maxVal);
+          const rad0 = isRev ? rOuter - frac * (rOuter - rInner) : rInner;
+          const rad1 = isRev ? rOuter : rInner + frac * (rOuter - rInner);
+          const a0 = baseStart + sIdx * subSpan;
+          const a1 = a0 + subSpan * 0.88;
+          const steps = Math.max(3, Math.ceil((a1 - a0) * 14));
+          for (let r = rad0; r <= rad1; r += (sIdx % 2) + 1) {
+            for (let st = 0; st <= steps; st++) {
+              const ang = a0 + ((a1 - a0) * st) / steps;
+              canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+            }
+          }
+        }
+      }
+    }
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const labels = spec.data
+      .slice(0, 6)
+      .map((r, i) => readX(r, catField, i))
+      .join(" · ");
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Spokes: ${labels}`
+    ].join("\n");
+  }
+
   // Icicle / Flame Graph
   if (spec.kind === "icicle" && spec.hierarchyRoot) {
     const root = hierarchy(spec.hierarchyRoot)
@@ -439,6 +534,57 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    Value: ${formatValue(val, fmt)} (Range ${formatValue(minV, fmt)}..${formatValue(maxV, fmt)})`
+    ].join("\n");
+  }
+
+  // Linear Gauge (horizontal or vertical)
+  if (spec.kind === "linearGauge") {
+    const minV = spec.min ?? 0;
+    const maxV = spec.max ?? 100;
+    const span = Math.max(1e-9, maxV - minV);
+    const s0 = spec.series[0];
+    const val =
+      spec.data.length > 0 && s0 ? (readNum(spec.data[0]!, s0.key, 0) ?? minV) : minV;
+    const norm = Math.max(0, Math.min(1, (val - minV) / span));
+    const isVert = spec.layout === "vertical";
+
+    if (isVert) {
+      const trackX0 = Math.floor(w * 0.36);
+      const trackX1 = Math.ceil(w * 0.64);
+      const padY = 3;
+      const trackH = Math.max(4, h - padY * 2);
+      canvas.strokeRect(trackX0, padY, trackX1, padY + trackH);
+      const fillTop = padY + trackH * (1 - norm);
+      canvas.fillRect(trackX0 + 1, fillTop, trackX1 - 1, padY + trackH);
+      if (spec.target !== undefined) {
+        const tNorm = Math.max(0, Math.min(1, (spec.target - minV) / span));
+        const ty = padY + trackH * (1 - tNorm);
+        canvas.drawLine(trackX0 - 3, ty, trackX1 + 3, ty);
+      }
+    } else {
+      const padX = 4;
+      const trackW = Math.max(6, w - padX * 2);
+      const trackY0 = Math.floor(h * 0.34);
+      const trackY1 = Math.ceil(h * 0.66);
+      canvas.strokeRect(padX, trackY0, padX + trackW, trackY1);
+      canvas.fillRect(padX, trackY0 + 1, padX + trackW * norm, trackY1 - 1);
+      if (spec.target !== undefined) {
+        const tNorm = Math.max(0, Math.min(1, (spec.target - minV) / span));
+        const tx = padX + trackW * tNorm;
+        canvas.drawLine(tx, trackY0 - 3, tx, trackY1 + 3);
+      }
+    }
+
+    const fmt = s0?.format ?? "compact";
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const targetNote =
+      spec.target !== undefined ? ` · Target: ${formatValue(spec.target, fmt)}` : "";
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Value: ${formatValue(val, fmt)} (Range ${formatValue(minV, fmt)}..${formatValue(maxV, fmt)})${targetNote}`
     ].join("\n");
   }
 
@@ -1143,6 +1289,219 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
+  // Cone Funnel (smooth spline-tapered cone stages, vertical or horizontal)
+  if (spec.kind === "coneFunnel" && spec.data.length > 0) {
+    const s0 = spec.series[0];
+    const key = s0?.key ?? "value";
+    const catField = s0?.categoryKey ?? spec.x?.field ?? "stage";
+    const vals = spec.data.map((r, i) => Math.max(0, readNum(r, key, i) ?? 0));
+    const maxV = Math.max(1e-9, ...vals);
+    const nStages = vals.length;
+    const isHoriz = spec.layout === "horizontal";
+
+    for (let i = 0; i < nStages; i++) {
+      const v0 = vals[i] ?? 0;
+      const v1 = i + 1 < nStages ? (vals[i + 1] ?? v0 * 0.35) : v0 * 0.35;
+      const stride = (i % 2) + 1;
+      if (isHoriz) {
+        const x0 = Math.round((i / nStages) * w);
+        const x1 = Math.round(((i + 1) / nStages) * w);
+        const spanX = Math.max(1, x1 - x0);
+        for (let px = x0; px <= x1; px += stride) {
+          const t = (px - x0) / spanX;
+          const ease = (1 - Math.cos(t * Math.PI)) / 2;
+          const halfH = (((v0 + (v1 - v0) * ease) / maxV) * h) * 0.44;
+          canvas.drawLine(px, h / 2 - halfH, px, h / 2 + halfH);
+        }
+      } else {
+        const y0 = Math.round((i / nStages) * h);
+        const y1 = Math.round(((i + 1) / nStages) * h);
+        const spanY = Math.max(1, y1 - y0);
+        for (let py = y0; py <= y1; py += stride) {
+          const t = (py - y0) / spanY;
+          const ease = (1 - Math.cos(t * Math.PI)) / 2;
+          const halfW = (((v0 + (v1 - v0) * ease) / maxV) * w) * 0.45;
+          canvas.drawLine(w / 2 - halfW, py, w / 2 + halfW, py);
+        }
+      }
+    }
+    const stageSummary = spec.data
+      .slice(0, 5)
+      .map((r, i) => `${readX(r, catField, i)}: ${formatValue(vals[i] ?? 0, "compact")}`)
+      .join(" → ");
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${stageSummary}`
+    ].join("\n");
+  }
+
+  // Quadrant Chart (4-zone matrix with X/Y threshold crosshairs & points/bubbles)
+  if (spec.kind === "quadrant" && spec.data.length > 0) {
+    const s0 = spec.series[0];
+    const xKey = (spec.x?.field ?? "x") as SeriesEncoding<T>["key"];
+    const yKey = s0?.key ?? "y";
+    const sizeKey = s0?.sizeKey as SeriesEncoding<T>["key"] | undefined;
+
+    const pts: { x: number; y: number; size: number }[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i]!;
+      const xv = readNum(row, xKey, i);
+      const yv = readNum(row, yKey, i);
+      if (xv === null || yv === null) continue;
+      const sv = sizeKey ? (readNum(row, sizeKey, i) ?? 1) : 1;
+      pts.push({ x: xv, y: yv, size: Math.max(0, sv) });
+    }
+
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    let minX = xs.length > 0 ? Math.min(...xs) : 0;
+    let maxX = xs.length > 0 ? Math.max(...xs) : 100;
+    let minY = ys.length > 0 ? Math.min(...ys) : 0;
+    let maxY = ys.length > 0 ? Math.max(...ys) : 100;
+    if (spec.xThreshold !== undefined) {
+      minX = Math.min(minX, spec.xThreshold);
+      maxX = Math.max(maxX, spec.xThreshold);
+    }
+    if (spec.yThreshold !== undefined) {
+      minY = Math.min(minY, spec.yThreshold);
+      maxY = Math.max(maxY, spec.yThreshold);
+    }
+    const padX = (maxX - minX || 1) * 0.1;
+    const padY = (maxY - minY || 1) * 0.1;
+    minX -= padX;
+    maxX += padX;
+    minY -= padY;
+    maxY += padY;
+
+    const xThresh = spec.xThreshold ?? (minX + maxX) / 2;
+    const yThresh = spec.yThreshold ?? (minY + maxY) / 2;
+    const qMapX = (v: number) => ((v - minX) / Math.max(1e-9, maxX - minX)) * w;
+    const qMapY = (v: number) => h - ((v - minY) / Math.max(1e-9, maxY - minY)) * h;
+
+    // Dashed threshold crosshairs
+    const tx = qMapX(xThresh);
+    const ty = qMapY(yThresh);
+    for (let py = 0; py <= h; py += 2) canvas.setPixel(tx, py);
+    for (let px = 0; px <= w; px += 2) canvas.setPixel(px, ty);
+
+    const maxSize = Math.max(1e-9, ...pts.map((p) => p.size));
+    for (const pt of pts) {
+      const cx = qMapX(pt.x);
+      const cy = qMapY(pt.y);
+      if (sizeKey) {
+        const rad = 1.5 + Math.sqrt(pt.size / maxSize) * 3.5;
+        canvas.strokeCircle(cx, cy, rad);
+      } else {
+        canvas.fillRect(cx - 1, cy - 1, cx + 1, cy + 1);
+      }
+    }
+
+    const ql = spec.quadrantLabels;
+    const tr = ql?.topRight ?? "Leaders";
+    const tl = ql?.topLeft ?? "Challengers";
+    const bl = ql?.bottomLeft ?? "Niche Players";
+    const br = ql?.bottomRight ?? "Visionaries";
+    const trCount = pts.filter((p) => p.x >= xThresh && p.y >= yThresh).length;
+    const tlCount = pts.filter((p) => p.x < xThresh && p.y >= yThresh).length;
+    const blCount = pts.filter((p) => p.x < xThresh && p.y < yThresh).length;
+    const brCount = pts.filter((p) => p.x >= xThresh && p.y < yThresh).length;
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${tr}: ${trCount} · ${tl}: ${tlCount} · ${br}: ${brCount} · ${bl}: ${blCount}`
+    ].join("\n");
+  }
+
+  // Range Bar (vertical or horizontal min-max interval bars)
+  if (spec.kind === "rangeBar" && spec.data.length > 0 && spec.series.length > 0) {
+    const catField = spec.x?.field ?? "category";
+    const isHoriz = spec.layout === "horizontal";
+    let loMin = Infinity;
+    let hiMax = -Infinity;
+    for (const s of spec.series) {
+      const lowK = (s.lowKey ?? s.y0Key ?? "low") as SeriesEncoding<T>["key"];
+      const highK = (s.highKey ?? s.key) as SeriesEncoding<T>["key"];
+      for (let i = 0; i < spec.data.length; i++) {
+        const lo = readNum(spec.data[i]!, lowK, i);
+        const hi = readNum(spec.data[i]!, highK, i);
+        if (lo !== null) {
+          if (lo < loMin) loMin = lo;
+          if (lo > hiMax) hiMax = lo;
+        }
+        if (hi !== null) {
+          if (hi < loMin) loMin = hi;
+          if (hi > hiMax) hiMax = hi;
+        }
+      }
+    }
+    if (!Number.isFinite(loMin) || !Number.isFinite(hiMax)) {
+      loMin = 0;
+      hiMax = 1;
+    } else if (loMin === hiMax) {
+      loMin -= 1;
+      hiMax += 1;
+    }
+    const span = Math.max(1e-9, hiMax - loMin);
+    const nRows = spec.data.length;
+    const nSer = spec.series.length;
+
+    if (isHoriz) {
+      const rowStep = h / Math.max(1, nRows);
+      const groupH = rowStep * 0.72;
+      const barH = Math.max(1, groupH / nSer);
+      for (let i = 0; i < nRows; i++) {
+        for (let sIdx = 0; sIdx < nSer; sIdx++) {
+          const s = spec.series[sIdx]!;
+          const lo = readNum(spec.data[i]!, (s.lowKey ?? s.y0Key ?? "low") as SeriesEncoding<T>["key"], i);
+          const hi = readNum(spec.data[i]!, (s.highKey ?? s.key) as SeriesEncoding<T>["key"], i);
+          if (lo === null || hi === null) continue;
+          const x0 = ((Math.min(lo, hi) - loMin) / span) * (w - 4) + 2;
+          const x1 = Math.max(x0 + 1, ((Math.max(lo, hi) - loMin) / span) * (w - 4) + 2);
+          const y0 = i * rowStep + rowStep * 0.14 + sIdx * barH;
+          canvas.fillRect(x0, y0, x1, y0 + Math.max(1, barH - 0.5));
+        }
+      }
+    } else {
+      const colStep = w / Math.max(1, nRows);
+      const groupW = colStep * 0.74;
+      const barW = Math.max(1, groupW / nSer);
+      for (let i = 0; i < nRows; i++) {
+        for (let sIdx = 0; sIdx < nSer; sIdx++) {
+          const s = spec.series[sIdx]!;
+          const lo = readNum(spec.data[i]!, (s.lowKey ?? s.y0Key ?? "low") as SeriesEncoding<T>["key"], i);
+          const hi = readNum(spec.data[i]!, (s.highKey ?? s.key) as SeriesEncoding<T>["key"], i);
+          if (lo === null || hi === null) continue;
+          const yTop = h - ((Math.max(lo, hi) - loMin) / span) * h;
+          const yBot = Math.max(yTop + 1, h - ((Math.min(lo, hi) - loMin) / span) * h);
+          const x0 = i * colStep + colStep * 0.13 + sIdx * barW;
+          canvas.fillRect(x0, yTop, x0 + Math.max(1, barW - 0.8), yBot);
+        }
+      }
+    }
+
+    const fmt = spec.series[0]?.format ?? "compact";
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    const cats = spec.data
+      .slice(0, 5)
+      .map((r, i) => readX(r, catField, i))
+      .join(" · ");
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${cats}  (Range ${formatValue(loMin, fmt)}..${formatValue(hiMax, fmt)})`
+    ].join("\n");
+  }
+
   // Streamgraph
   if (spec.kind === "streamgraph" && spec.data.length > 0 && spec.series.length > 0) {
     const keys = spec.series.map((s, idx) =>
@@ -1286,7 +1645,11 @@ export function renderBrailleChart<T = Record<string, unknown>>(
         const lVal = isFiniteNumber(r[lowKey]) ? r[lowKey] : Math.min(o, c);
         const cx = (i + 0.5) * step;
         canvas.drawLine(cx, mapY(hVal), cx, mapY(lVal));
-        canvas.fillRect(cx - bw / 2, mapY(o), cx + bw / 2, mapY(c));
+        if (s0?.mark === "hlc") {
+          canvas.drawLine(cx, mapY(c), cx + bw / 2, mapY(c));
+        } else {
+          canvas.fillRect(cx - bw / 2, mapY(o), cx + bw / 2, mapY(c));
+        }
       }
     }
 
@@ -1383,6 +1746,7 @@ export function renderBrailleChart<T = Record<string, unknown>>(
         if (
           s.mark === "candlestick" ||
           s.mark === "ohlc" ||
+          s.mark === "hlc" ||
           s.mark === "hollowCandlestick" ||
           s.mark === "heikinAshi" ||
           spec.kind === "candlestick"
@@ -1433,6 +1797,7 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       if (
         s.mark === "candlestick" ||
         s.mark === "ohlc" ||
+        s.mark === "hlc" ||
         s.mark === "hollowCandlestick" ||
         s.mark === "heikinAshi" ||
         spec.kind === "candlestick"
@@ -1442,15 +1807,22 @@ export function renderBrailleChart<T = Record<string, unknown>>(
         let drewAnyCandle = false;
         for (let i = 0; i < n; i++) {
           const row = spec.data[i]!;
-          const open = readNum(row, (s.openKey ?? "open") as SeriesEncoding<T>["key"], i);
           const high = readNum(row, (s.highKey ?? "high") as SeriesEncoding<T>["key"], i);
           const low = readNum(row, (s.lowKey ?? "low") as SeriesEncoding<T>["key"], i);
           const close = readNum(row, (s.closeKey ?? s.key) as SeriesEncoding<T>["key"], i);
+          const open =
+            s.mark === "hlc"
+              ? close
+              : readNum(row, (s.openKey ?? "open") as SeriesEncoding<T>["key"], i);
           if (open === null || high === null || low === null || close === null) continue;
           drewAnyCandle = true;
           const cx = (i + 0.5) * step;
           canvas.drawLine(cx, mapY(high), cx, mapY(low));
-          canvas.fillRect(cx - bw / 2, mapY(open), cx + bw / 2, mapY(close));
+          if (s.mark === "hlc") {
+            canvas.drawLine(cx, mapY(close), cx + bw / 2, mapY(close));
+          } else {
+            canvas.fillRect(cx - bw / 2, mapY(open), cx + bw / 2, mapY(close));
+          }
         }
         if (drewAnyCandle) return;
       }

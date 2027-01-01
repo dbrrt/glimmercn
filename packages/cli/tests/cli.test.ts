@@ -47,6 +47,95 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
     expect(plot).toContain("(empty dataset)");
   });
 
+  it("renders Braille terminal plots for AG Charts parity kinds (quadrant, rangeBar, radialColumn, coneFunnel, linearGauge, hlc)", () => {
+    const quadBraille = renderBrailleChart({
+      kind: "quadrant",
+      title: "Vendor Quadrant",
+      xThreshold: 50,
+      yThreshold: 50,
+      data: [
+        { vendor: "A", x: 80, y: 85, size: 100 },
+        { vendor: "B", x: 30, y: 70, size: 60 },
+        { vendor: "C", x: 25, y: 20, size: 40 }
+      ],
+      x: { field: "x" },
+      series: [{ mark: "quadrant", key: "y", sizeKey: "size" }]
+    });
+    expect(quadBraille).toContain("Vendor Quadrant [quadrant]");
+    expect(quadBraille).toContain("Leaders: 1");
+    expect(/[\u2800-\u28ff]/.test(quadBraille)).toBe(true);
+
+    const rangeVertBraille = renderBrailleChart({
+      kind: "rangeBar",
+      title: "Vertical Range",
+      data: [
+        { m: "Jan", lo: 2, hi: 10 },
+        { m: "Feb", lo: 5, hi: 16 }
+      ],
+      x: { field: "m" },
+      series: [{ mark: "rangeBar", key: "hi", lowKey: "lo", highKey: "hi" }]
+    });
+    expect(rangeVertBraille).toContain("Vertical Range [rangeBar]");
+    expect(/[\u2800-\u28ff]/.test(rangeVertBraille)).toBe(true);
+
+    const radialColBraille = renderBrailleChart({
+      kind: "radialColumn",
+      title: "Stacked Radial Column",
+      reversed: true,
+      data: [
+        { q: "Q1", a: 40, b: 30 },
+        { q: "Q2", a: 60, b: 45 }
+      ],
+      x: { field: "q" },
+      series: [
+        { mark: "radialColumn", key: "a", stackId: "rc" },
+        { mark: "radialColumn", key: "b", stackId: "rc" }
+      ]
+    });
+    expect(radialColBraille).toContain("Stacked Radial Column [radialColumn]");
+    expect(radialColBraille).toContain("Spokes: Q1 · Q2");
+
+    const coneHorizBraille = renderBrailleChart({
+      kind: "coneFunnel",
+      title: "Pipeline Cone",
+      layout: "horizontal",
+      data: [
+        { stage: "Lead", v: 100 },
+        { stage: "Won", v: 35 }
+      ],
+      x: { field: "stage" },
+      series: [{ mark: "coneFunnel", key: "v" }]
+    });
+    expect(coneHorizBraille).toContain("Pipeline Cone [coneFunnel]");
+    expect(coneHorizBraille).toContain("Lead:");
+
+    const vertGaugeBraille = renderBrailleChart({
+      kind: "linearGauge",
+      title: "Thermal Gauge",
+      layout: "vertical",
+      min: 0,
+      max: 100,
+      target: 80,
+      data: [{ value: 65 }],
+      series: [{ mark: "linearGauge", key: "value" }]
+    });
+    expect(vertGaugeBraille).toContain("Thermal Gauge [linearGauge]");
+    expect(vertGaugeBraille).toContain("Target: 80");
+
+    const hlcBraille = renderBrailleChart({
+      kind: "stock",
+      title: "HLC Ticker",
+      data: [
+        { date: "2026-03-01", high: 110, low: 95, close: 105 },
+        { date: "2026-03-02", high: 114, low: 101, close: 109 }
+      ],
+      x: { field: "date" },
+      series: [{ mark: "hlc", key: "close", highKey: "high", lowKey: "low", closeKey: "close" }]
+    });
+    expect(hlcBraille).toContain("HLC Ticker [stock]");
+    expect(/[\u2800-\u28ff]/.test(hlcBraille)).toBe(true);
+  });
+
   it("exposes all 4 MCP tools over JSON-RPC 2.0 and executes validate, preview, inspect, and recommend", async () => {
     const initResp = await handleMcpRequest({
       jsonrpc: "2.0",

@@ -403,6 +403,10 @@ export interface RadarChartProps<TDatum = Record<string, unknown>> {
   readonly description?: string;
   readonly data: readonly TDatum[];
   readonly angleField?: (keyof TDatum & string) | string;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly seriesFields?: readonly ((keyof TDatum & string) | string)[];
+  readonly variant?: "area" | "line";
+  readonly fillOpacity?: number;
   readonly width?: number;
   readonly height?: number;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
@@ -429,18 +433,40 @@ export function RadarChart<TDatum = Record<string, unknown>>(
     parsed.x?.field ??
     "axis";
 
+  const radarVariant: "area" | "line" =
+    props.variant ?? props._specOverride?.radarVariant ?? "area";
+
+  const resolvedRadarSeries = useMemo(() => {
+    if (parsed.series.length > 0) {
+      return parsed.series.map((s) => ({ ...s, mark: "radar" as const }));
+    }
+    const fields =
+      props.seriesFields && props.seriesFields.length > 0
+        ? props.seriesFields
+        : props.valueField
+          ? [props.valueField]
+          : [];
+    return fields.map((f) => ({
+      id: f,
+      mark: "radar" as const,
+      key: f as keyof TDatum & string,
+      label: humanizeKey(f)
+    }));
+  }, [parsed.series, props.seriesFields, props.valueField]);
+
   const spec = useMemo<ChartSpec<TDatum>>(
     () =>
       props._specOverride ?? {
         ...(props.id ? { id: props.id } : {}),
         kind: "radar",
+        ...(radarVariant !== "area" ? { radarVariant } : {}),
         ...(props.title ? { title: props.title } : {}),
         ...(props.description ? { description: props.description } : {}),
         data: props.data,
         x: { field: angleField },
-        series: parsed.series.map((s) => ({ ...s, mark: "radar" as const }))
+        series: resolvedRadarSeries
       },
-    [props._specOverride, props.id, props.title, props.description, props.data, angleField, parsed.series]
+    [props._specOverride, props.id, radarVariant, props.title, props.description, props.data, angleField, resolvedRadarSeries]
   );
 
   const digest = useMemo(() => computeChartDigest(spec), [spec]);
@@ -600,10 +626,14 @@ export function RadarChart<TDatum = Record<string, unknown>>(
                   >
                     <polygon
                       points={polyPts}
-                      fill={col}
-                      fillOpacity={0.22}
+                      fill={radarVariant === "line" ? "none" : col}
+                      fillOpacity={
+                        radarVariant === "line"
+                          ? 0
+                          : (props.fillOpacity ?? s.fillOpacity ?? 0.22)
+                      }
                       stroke={col}
-                      strokeWidth={2}
+                      strokeWidth={s.strokeWidth ?? 2}
                     />
                     {coords.map((c, i) => (
                       <circle
@@ -652,18 +682,44 @@ export function RadarChart<TDatum = Record<string, unknown>>(
   );
 }
 
+export function RadarLineChart<TDatum = Record<string, unknown>>(
+  props: Omit<RadarChartProps<TDatum>, "variant">
+): React.ReactElement {
+  return <RadarChart {...props} variant="line" />;
+}
+
+export function RadarAreaChart<TDatum = Record<string, unknown>>(
+  props: Omit<RadarChartProps<TDatum>, "variant">
+): React.ReactElement {
+  return <RadarChart {...props} variant="area" />;
+}
+
+export interface RadialBarChartProps<TDatum = Record<string, unknown>> extends PieChartProps<TDatum> {
+  readonly seriesFields?: readonly ((keyof TDatum & string) | string)[];
+  readonly stackMode?: "grouped" | "stacked" | "normalized";
+  readonly maxAngle?: number;
+}
+
 export function RadialBarChart<TDatum = Record<string, unknown>>(
-  props: PieChartProps<TDatum>
+  props: RadialBarChartProps<TDatum>
 ): React.ReactElement {
   const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 320 });
   const width = props.width ?? size.width;
   const height = props.height ?? size.height;
 
+  const parsed = useMemo(
+    () => parseCartesianChildren(props.children, "radialBar", props.data),
+    [props.children, props.data]
+  );
+
   const firstRow = props.data[0] as Record<string, unknown> | undefined;
   const catField =
     props.categoryField ??
+    props._specOverride?.series[0]?.categoryKey ??
     props._specOverride?.x?.field ??
+    parsed.x?.field ??
     (firstRow ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name" : "name");
+
   const valField =
     props.valueField ??
     (typeof props._specOverride?.series[0]?.key === "string"
@@ -672,58 +728,256 @@ export function RadialBarChart<TDatum = Record<string, unknown>>(
         ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value"
         : "value");
 
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const maxSweep = props.maxAngle ?? Math.PI * 1.5;
+
+  const resolvedSeries = useMemo(() => {
+    if (props._specOverride?.series && props._specOverride.series.length > 0) {
+      return props._specOverride.series;
+    }
+    if (props.seriesFields && props.seriesFields.length > 0) {
+      return props.seriesFields.map((f) => ({
+        id: f,
+        mark: "radialBar" as const,
+        key: f,
+        categoryKey: catField,
+        label: humanizeKey(f),
+        format: fmt,
+        ...(props.stackMode === "stacked" || props.stackMode === "normalized"
+          ? { stackId: "radial" }
+          : {}),
+        ...(props.stackMode === "normalized" ? { stackOffset: "expand" as const } : {})
+      }));
+    }
+    if (props.valueField === undefined && parsed.series.length > 1) {
+      return parsed.series.map((s) => ({ ...s, mark: "radialBar" as const, categoryKey: catField }));
+    }
+    return [
+      {
+        id: valField,
+        mark: "radialBar" as const,
+        key: valField,
+        categoryKey: catField,
+        label: humanizeKey(valField),
+        format: fmt
+      }
+    ];
+  }, [
+    props._specOverride?.series,
+    props.seriesFields,
+    props.valueField,
+    props.stackMode,
+    parsed.series,
+    catField,
+    valField,
+    fmt
+  ]);
+
   const spec = useMemo<ChartSpec<TDatum>>(
     () =>
       props._specOverride ?? {
         ...(props.id ? { id: props.id } : {}),
         kind: "radialBar",
         ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
         data: props.data,
         x: { field: catField },
-        series: [{ id: valField, mark: "radialBar", key: valField, label: humanizeKey(valField) }]
+        series: resolvedSeries
       },
-    [props._specOverride, props.id, props.title, props.data, catField, valField]
+    [props._specOverride, props.id, props.title, props.description, props.data, catField, resolvedSeries]
   );
 
-  const digest = useMemo(() => computeChartDigest(spec), [spec]);
-  const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? "auto"), [props.theme]);
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
   const viewport = useMemo(
     () => solveAutoMargins({ width, height, userMargin: { top: 16, right: 20, bottom: 24, left: 20 } }),
     [width, height]
   );
 
-  const items = props.data.map((row, idx) => {
-    const rec = row as Record<string, unknown>;
-    const val = isFiniteNumber(rec?.[valField]) ? Math.max(0, rec[valField] as number) : 0;
-    return {
-      cat: String(rec?.[catField] ?? `Ring ${idx + 1}`),
-      val,
-      color: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
-    };
-  });
-  const maxVal = Math.max(1, ...items.map((i) => i.val));
+  const isMultiSeries = spec.series.length > 1;
+  const effStackMode: "grouped" | "stacked" | "normalized" =
+    props.stackMode ??
+    (spec.series.some((s) => s.stackOffset === "expand")
+      ? "normalized"
+      : spec.series.some((s) => Boolean(s.stackId))
+        ? "stacked"
+        : "grouped");
+
+  const seriesMeta = useMemo(
+    () =>
+      spec.series.map((s, sIdx) => {
+        const key = typeof s.key === "string" ? s.key : valField;
+        const id = s.id ?? key;
+        return {
+          id,
+          key,
+          label: s.label ?? humanizeKey(id),
+          format: s.format ?? fmt,
+          color: s.color ?? themeTokens.palette[sIdx % themeTokens.palette.length] ?? "#2563eb"
+        };
+      }),
+    [spec.series, valField, fmt, themeTokens.palette]
+  );
+
+  const rows = useMemo(
+    () =>
+      props.data.map((row, idx) => {
+        const rec = row as Record<string, unknown>;
+        const cat = String(rec?.[catField] ?? `Ring ${idx + 1}`);
+        const values = seriesMeta.map((sm) => {
+          const raw = rec?.[sm.key];
+          return isFiniteNumber(raw) ? Math.max(0, raw) : 0;
+        });
+        return {
+          cat,
+          values,
+          catColor: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
+        };
+      }),
+    [props.data, catField, seriesMeta, themeTokens.palette]
+  );
 
   return (
     <ChartRoot
       {...(props.id ? { id: props.id } : {})}
       kind="radialBar"
       {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
       {...(props.width !== undefined ? { width: props.width } : {})}
       {...(props.height !== undefined ? { height: props.height } : {})}
       {...(props.theme ? { theme: props.theme } : {})}
       viewport={viewport}
       digest={digest}
       emitDigest={props.digest !== false}
-      itemCount={items.length}
-      seriesCount={1}
+      itemCount={rows.length}
+      seriesCount={seriesMeta.length}
       onContainerMeasure={setSize}
+      resolveKeyboardItems={(idx) => {
+        const row = rows[idx];
+        if (!row) return null;
+        return {
+          xLabel: row.cat,
+          px: viewport.width / 2,
+          py: viewport.height / 3,
+          items: seriesMeta.map((sm, sIdx) => ({
+            seriesId: sm.id,
+            label: isMultiSeries ? sm.label : row.cat,
+            color: isMultiSeries ? sm.color : row.catColor,
+            value: row.values[sIdx] ?? 0,
+            formattedValue: formatValue(row.values[sIdx] ?? 0, sm.format)
+          }))
+        };
+      }}
+      footerSlot={
+        isMultiSeries
+          ? (ctx) => (
+              <RenderLegendBar
+                items={seriesMeta.map((sm) => ({ id: sm.id, label: sm.label, color: sm.color }))}
+                hiddenSeries={ctx.hiddenSeries}
+                onToggle={ctx.toggleSeries}
+                onHover={ctx.setHighlightedSeriesId}
+                theme={themeTokens}
+              />
+            )
+          : undefined
+      }
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
     >
-      {() => {
+      {(ctx) => {
         const cx = viewport.plotBox.x + viewport.plotBox.width / 2;
         const cy = viewport.plotBox.y + viewport.plotBox.height / 2;
         const maxR = Math.max(28, Math.min(viewport.plotBox.width, viewport.plotBox.height) * 0.44);
-        const minR = maxR * 0.25;
-        const ringStep = (maxR - minR) / Math.max(1, items.length);
+        const minR = maxR * (props.innerRadiusRatio ?? 0.25);
+        const ringStep = (maxR - minR) / Math.max(1, rows.length);
+
+        const visibleSeries = seriesMeta
+          .map((sm, sIdx) => ({ ...sm, sIdx }))
+          .filter((sm) => !ctx.hiddenSeries.has(sm.id));
+
+        if (!isMultiSeries && effStackMode !== "normalized") {
+          const singleSeries = seriesMeta[0]!;
+          const maxVal = Math.max(1, ...rows.map((r) => r.values[0] ?? 0));
+          return (
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+              transform={`translate(${Number(cx.toFixed(1))},${Number(cy.toFixed(1))})`}
+            >
+              <g data-glimmer-role="series" data-glimmer-series={singleSeries.id} data-glimmer-mark="radialBar">
+                {rows.map((item, idx) => {
+                  const val = item.values[0] ?? 0;
+                  const r1 = maxR - idx * ringStep;
+                  const r0 = Math.max(4, r1 - ringStep * 0.72);
+                  const sweep = (val / maxVal) * maxSweep;
+                  const trackD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: maxSweep });
+                  const barD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: Math.max(0.02, sweep) });
+                  const midR = (r0 + r1) / 2;
+                  const midAng = Math.max(0.02, sweep) / 2 - Math.PI / 2;
+
+                  return (
+                    <g key={item.cat}>
+                      <path d={trackD} fill={themeTokens.gridColor} />
+                      <path
+                        data-glimmer-role="datum"
+                        data-glimmer-series={singleSeries.id}
+                        data-glimmer-index={idx}
+                        data-glimmer-x={item.cat}
+                        data-glimmer-y={val}
+                        d={barD}
+                        fill={item.catColor}
+                        style={{ cursor: "pointer" }}
+                        onPointerMove={() =>
+                          ctx.setInteraction({
+                            mode: "hovering",
+                            activeIndex: idx,
+                            focusedSeriesIndex: 0,
+                            activeXLabel: item.cat,
+                            pointerX: cx + Math.cos(midAng) * midR,
+                            pointerY: cy + Math.sin(midAng) * midR,
+                            items: [
+                              {
+                                seriesId: singleSeries.id,
+                                label: item.cat,
+                                color: item.catColor,
+                                value: val,
+                                formattedValue: formatValue(val, singleSeries.format)
+                              }
+                            ]
+                          })
+                        }
+                        onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                      />
+                      <text
+                        x={-8}
+                        y={-midR + 3.5}
+                        textAnchor="end"
+                        fill={themeTokens.mutedForeground}
+                        fontSize={10.5}
+                      >
+                        {item.cat}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          );
+        }
+
+        const maxSingle = Math.max(
+          1,
+          ...rows.flatMap((r) => visibleSeries.map((vs) => r.values[vs.sIdx] ?? 0))
+        );
+        const maxCatSum = Math.max(
+          1,
+          ...rows.map((r) => visibleSeries.reduce((acc, vs) => acc + (r.values[vs.sIdx] ?? 0), 0))
+        );
 
         return (
           <g
@@ -731,39 +985,147 @@ export function RadialBarChart<TDatum = Record<string, unknown>>(
             data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
             transform={`translate(${Number(cx.toFixed(1))},${Number(cy.toFixed(1))})`}
           >
-            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="radialBar">
-              {items.map((item, idx) => {
-                const r1 = maxR - idx * ringStep;
-                const r0 = Math.max(4, r1 - ringStep * 0.72);
-                const sweep = (item.val / maxVal) * Math.PI * 1.5;
-                const trackD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: Math.PI * 1.5 });
-                const barD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: Math.max(0.02, sweep) });
-
-                return (
-                  <g key={item.cat}>
-                    <path d={trackD} fill={themeTokens.gridColor} />
+            {/* Background tracks & category labels */}
+            {rows.map((row, idx) => {
+              const bandOuter = maxR - idx * ringStep;
+              const bandInner = Math.max(4, bandOuter - ringStep * 0.78);
+              const midR = (bandInner + bandOuter) / 2;
+              return (
+                <g key={`track-${row.cat}`}>
+                  {effStackMode !== "grouped" ? (
                     <path
-                      data-glimmer-role="datum"
-                      data-glimmer-series={valField}
-                      data-glimmer-index={idx}
-                      data-glimmer-x={item.cat}
-                      data-glimmer-y={item.val}
-                      d={barD}
-                      fill={item.color}
+                      d={arcPath({ innerRadius: bandInner, outerRadius: bandOuter, startAngle: 0, endAngle: maxSweep })}
+                      fill={themeTokens.gridColor}
                     />
-                    <text
-                      x={-8}
-                      y={-((r0 + r1) / 2) + 3.5}
-                      textAnchor="end"
-                      fill={themeTokens.mutedForeground}
-                      fontSize={10.5}
-                    >
-                      {item.cat}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
+                  ) : null}
+                  <text
+                    x={-8}
+                    y={-midR + 3.5}
+                    textAnchor="end"
+                    fill={themeTokens.mutedForeground}
+                    fontSize={10.5}
+                  >
+                    {row.cat}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Multi-series arcs */}
+            {visibleSeries.map((vs, vPos) => (
+              <g key={vs.id} data-glimmer-role="series" data-glimmer-series={vs.id} data-glimmer-mark="radialBar">
+                {rows.map((row, idx) => {
+                  const val = row.values[vs.sIdx] ?? 0;
+                  const bandOuter = maxR - idx * ringStep;
+                  const bandInner = Math.max(4, bandOuter - ringStep * 0.78);
+
+                  if (effStackMode === "grouped") {
+                    const subStep = (bandOuter - bandInner) / Math.max(1, visibleSeries.length);
+                    const r1 = bandOuter - vPos * subStep;
+                    const r0 = Math.max(3, r1 - subStep * 0.84);
+                    const sweep = (val / maxSingle) * maxSweep;
+                    const trackD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: maxSweep });
+                    const barD = arcPath({ innerRadius: r0, outerRadius: r1, startAngle: 0, endAngle: Math.max(0.02, sweep) });
+                    const midR = (r0 + r1) / 2;
+                    const midAng = Math.max(0.02, sweep) / 2 - Math.PI / 2;
+
+                    return (
+                      <g key={`${vs.id}-${row.cat}`}>
+                        <path d={trackD} fill={themeTokens.gridColor} fillOpacity={0.55} />
+                        <path
+                          data-glimmer-role="datum"
+                          data-glimmer-series={vs.id}
+                          data-glimmer-index={idx}
+                          data-glimmer-x={row.cat}
+                          data-glimmer-y={val}
+                          d={barD}
+                          fill={vs.color}
+                          style={{ cursor: "pointer" }}
+                          onPointerMove={() =>
+                            ctx.setInteraction({
+                              mode: "hovering",
+                              activeIndex: idx,
+                              focusedSeriesIndex: vs.sIdx,
+                              activeXLabel: row.cat,
+                              pointerX: cx + Math.cos(midAng) * midR,
+                              pointerY: cy + Math.sin(midAng) * midR,
+                              items: visibleSeries.map((s) => ({
+                                seriesId: s.id,
+                                label: s.label,
+                                color: s.color,
+                                value: row.values[s.sIdx] ?? 0,
+                                formattedValue: formatValue(row.values[s.sIdx] ?? 0, s.format)
+                              }))
+                            })
+                          }
+                          onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                        />
+                      </g>
+                    );
+                  }
+
+                  // Stacked or 100% normalized angular segments within [bandInner, bandOuter]
+                  const catSum = visibleSeries.reduce((acc, s) => acc + (row.values[s.sIdx] ?? 0), 0);
+                  const denom = effStackMode === "normalized" ? Math.max(1e-9, catSum) : maxCatSum;
+                  let prevSum = 0;
+                  for (let k = 0; k < vPos; k++) {
+                    prevSum += row.values[visibleSeries[k]!.sIdx] ?? 0;
+                  }
+                  const a0 = (prevSum / denom) * maxSweep;
+                  const a1 = ((prevSum + val) / denom) * maxSweep;
+                  if (a1 <= a0 + 1e-4) return null;
+                  const barD = arcPath({
+                    innerRadius: bandInner,
+                    outerRadius: bandOuter,
+                    startAngle: a0,
+                    endAngle: a1,
+                    padAngle: 0.006
+                  });
+                  const midR = (bandInner + bandOuter) / 2;
+                  const midAng = (a0 + a1) / 2 - Math.PI / 2;
+                  const pct = catSum > 0 ? Math.round((val / catSum) * 100) : 0;
+
+                  return (
+                    <path
+                      key={`${vs.id}-${row.cat}`}
+                      data-glimmer-role="datum"
+                      data-glimmer-series={vs.id}
+                      data-glimmer-index={idx}
+                      data-glimmer-x={row.cat}
+                      data-glimmer-y={val}
+                      d={barD}
+                      fill={vs.color}
+                      style={{ cursor: "pointer" }}
+                      onPointerMove={() =>
+                        ctx.setInteraction({
+                          mode: "hovering",
+                          activeIndex: idx,
+                          focusedSeriesIndex: vs.sIdx,
+                          activeXLabel: row.cat,
+                          pointerX: cx + Math.cos(midAng) * midR,
+                          pointerY: cy + Math.sin(midAng) * midR,
+                          items: visibleSeries.map((s) => {
+                            const sv = row.values[s.sIdx] ?? 0;
+                            const spct = catSum > 0 ? Math.round((sv / catSum) * 100) : 0;
+                            return {
+                              seriesId: s.id,
+                              label: effStackMode === "normalized" ? `${s.label} (${spct}%)` : s.label,
+                              color: s.color,
+                              value: sv,
+                              formattedValue:
+                                effStackMode === "normalized"
+                                  ? `${formatValue(sv, s.format)} (${pct}%)`
+                                  : formatValue(sv, s.format)
+                            };
+                          })
+                        })
+                      }
+                      onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                    />
+                  );
+                })}
+              </g>
+            ))}
           </g>
         );
       }}
@@ -1262,21 +1624,33 @@ export function GaugeChart<TDatum = Record<string, unknown>>(
 }
 
 /* ============================================================================
- * 7. PolarAreaChart — Equal-Angle / Value-Proportional Radius Nightingale Rose
+ * 7. PolarAreaChart / NightingaleChart — Equal-Angle Radial Rose (Single, Grouped, Stacked, Reversed)
  * ========================================================================== */
 
+export interface PolarAreaChartProps<TDatum = Record<string, unknown>> extends PieChartProps<TDatum> {
+  readonly seriesFields?: readonly ((keyof TDatum & string) | string)[];
+  readonly stackMode?: "grouped" | "stacked";
+  readonly reversed?: boolean;
+}
+
 export function PolarAreaChart<TDatum = Record<string, unknown>>(
-  props: PieChartProps<TDatum>
+  props: PolarAreaChartProps<TDatum>
 ): React.ReactElement {
   const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 340 });
   const width = props.width ?? size.width;
   const height = props.height ?? size.height;
+
+  const parsed = useMemo(
+    () => parseCartesianChildren(props.children, "polarArea", props.data),
+    [props.children, props.data]
+  );
 
   const firstRow = props.data[0] as Record<string, unknown> | undefined;
   const catField =
     props.categoryField ??
     props._specOverride?.series[0]?.categoryKey ??
     props._specOverride?.x?.field ??
+    parsed.x?.field ??
     (firstRow
       ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name"
       : "name");
@@ -1290,28 +1664,60 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
         : "value");
 
   const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const isReversed = props.reversed ?? props._specOverride?.reversed ?? false;
+
+  const resolvedSeries = useMemo(() => {
+    if (props._specOverride?.series && props._specOverride.series.length > 0) {
+      return props._specOverride.series;
+    }
+    if (props.seriesFields && props.seriesFields.length > 0) {
+      return props.seriesFields.map((f) => ({
+        id: f,
+        mark: "polarArea" as const,
+        key: f,
+        categoryKey: catField,
+        label: humanizeKey(f),
+        format: fmt,
+        ...(props.stackMode === "stacked" ? { stackId: "polar" } : {})
+      }));
+    }
+    if (props.valueField === undefined && parsed.series.length > 1) {
+      return parsed.series.map((s) => ({ ...s, mark: "polarArea" as const, categoryKey: catField }));
+    }
+    return [
+      {
+        id: valField,
+        mark: "polarArea" as const,
+        key: valField,
+        categoryKey: catField,
+        label: humanizeKey(valField),
+        format: fmt
+      }
+    ];
+  }, [
+    props._specOverride?.series,
+    props.seriesFields,
+    props.valueField,
+    props.stackMode,
+    parsed.series,
+    catField,
+    valField,
+    fmt
+  ]);
 
   const spec = useMemo<ChartSpec<TDatum>>(
     () =>
       props._specOverride ?? {
         ...(props.id ? { id: props.id } : {}),
         kind: "polarArea",
+        ...(isReversed ? { reversed: true } : {}),
         ...(props.title ? { title: props.title } : {}),
         ...(props.description ? { description: props.description } : {}),
         data: props.data,
         x: { field: catField },
-        series: [
-          {
-            id: valField,
-            mark: "polarArea",
-            key: valField,
-            categoryKey: catField,
-            label: humanizeKey(valField),
-            format: fmt
-          }
-        ]
+        series: resolvedSeries
       },
-    [props._specOverride, props.id, props.title, props.description, props.data, catField, valField, fmt]
+    [props._specOverride, props.id, isReversed, props.title, props.description, props.data, catField, resolvedSeries]
   );
 
   const digest = useMemo(
@@ -1334,17 +1740,39 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
     [width, height]
   );
 
+  const isMultiSeries = spec.series.length > 1;
+  const effStackMode: "grouped" | "stacked" =
+    props.stackMode ?? (spec.series.some((s) => Boolean(s.stackId)) ? "stacked" : "grouped");
+
+  const seriesMeta = useMemo(
+    () =>
+      spec.series.map((s, sIdx) => {
+        const key = typeof s.key === "string" ? s.key : valField;
+        const id = s.id ?? key;
+        return {
+          id,
+          key,
+          label: s.label ?? humanizeKey(id),
+          format: s.format ?? fmt,
+          color: s.color ?? themeTokens.palette[sIdx % themeTokens.palette.length] ?? "#2563eb"
+        };
+      }),
+    [spec.series, valField, fmt, themeTokens.palette]
+  );
+
   const entries = useMemo(
     () =>
       props.data.map((d, idx) => {
         const rec = d as Record<string, unknown>;
         const cat = String(rec?.[catField] ?? `Sector ${idx + 1}`);
-        const raw = rec?.[valField];
-        const val = isFiniteNumber(raw) ? Math.max(0, raw) : 0;
+        const values = seriesMeta.map((sm) => {
+          const raw = rec?.[sm.key];
+          return isFiniteNumber(raw) ? Math.max(0, raw) : 0;
+        });
         const color = themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb";
-        return { datum: d, index: idx, cat, val, color };
+        return { datum: d, index: idx, cat, val: values[0] ?? 0, values, color };
       }),
-    [props.data, catField, valField, themeTokens.palette]
+    [props.data, catField, seriesMeta, themeTokens.palette]
   );
 
   return (
@@ -1360,7 +1788,7 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
       digest={digest}
       emitDigest={props.digest !== false}
       itemCount={entries.length}
-      seriesCount={1}
+      seriesCount={seriesMeta.length}
       onContainerMeasure={setSize}
       resolveKeyboardItems={(idx) => {
         const e = entries[idx];
@@ -1369,20 +1797,22 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
           xLabel: e.cat,
           px: viewport.width / 2,
           py: viewport.height / 3,
-          items: [
-            {
-              seriesId: valField,
-              label: e.cat,
-              color: e.color,
-              value: e.val,
-              formattedValue: formatValue(e.val, fmt)
-            }
-          ]
+          items: seriesMeta.map((sm, sIdx) => ({
+            seriesId: sm.id,
+            label: isMultiSeries ? sm.label : e.cat,
+            color: isMultiSeries ? sm.color : e.color,
+            value: e.values[sIdx] ?? 0,
+            formattedValue: formatValue(e.values[sIdx] ?? 0, sm.format)
+          }))
         };
       }}
       footerSlot={(ctx) => (
         <RenderLegendBar
-          items={entries.map((e) => ({ id: e.cat, label: e.cat, color: e.color }))}
+          items={
+            isMultiSeries
+              ? seriesMeta.map((sm) => ({ id: sm.id, label: sm.label, color: sm.color }))
+              : entries.map((e) => ({ id: e.cat, label: e.cat, color: e.color }))
+          }
           hiddenSeries={ctx.hiddenSeries}
           onToggle={ctx.toggleSeries}
           onHover={ctx.setHighlightedSeriesId}
@@ -1392,16 +1822,152 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
       htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
     >
       {(ctx) => {
-        const visible = entries.filter((e) => !ctx.hiddenSeries.has(e.cat));
-        const maxVal = Math.max(1e-9, ...visible.map((e) => e.val));
         const cx = viewport.plotBox.x + viewport.plotBox.width / 2;
         const cy = viewport.plotBox.y + viewport.plotBox.height / 2;
         const outerR = Math.max(
           28,
           Math.min(viewport.plotBox.width * 0.36, viewport.plotBox.height * 0.42)
         );
-        const angleStep = visible.length > 0 ? (Math.PI * 2) / visible.length : Math.PI * 2;
+        const innerRatio =
+          props.innerRadiusRatio ??
+          props._specOverride?.innerRadiusRatio ??
+          (isReversed ? 0.16 : 0);
+        const innerBase = outerR * Math.max(0, Math.min(0.75, innerRatio));
+        const spanR = Math.max(8, outerR - innerBase);
         const ringFracs = [0.25, 0.5, 0.75, 1] as const;
+
+        if (!isMultiSeries) {
+          const singleSeries = seriesMeta[0]!;
+          const visible = entries.filter((e) => !ctx.hiddenSeries.has(e.cat));
+          const maxVal = Math.max(1e-9, ...visible.map((e) => e.val));
+          const angleStep = visible.length > 0 ? (Math.PI * 2) / visible.length : Math.PI * 2;
+
+          return (
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+              transform={`translate(${Number(cx.toFixed(2))},${Number(cy.toFixed(2))})`}
+            >
+              {/* Concentric polar grid rings & value labels */}
+              {ringFracs.map((f) => {
+                const r = innerBase + spanR * f;
+                const labelVal = isReversed ? maxVal * (1 - f) : maxVal * f;
+                return (
+                  <g key={`polar-ring-${f}`}>
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={Number(r.toFixed(2))}
+                      fill="none"
+                      stroke={themeTokens.gridColor}
+                      strokeDasharray={f < 1 ? "3 3" : undefined}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={4}
+                      y={Number((-r + 10).toFixed(1))}
+                      fill={themeTokens.mutedForeground}
+                      fontSize={9.5}
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {formatValue(labelVal, fmt)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Equal-angle wedges */}
+              <g data-glimmer-role="series" data-glimmer-series={singleSeries.id} data-glimmer-mark="polarArea">
+                {visible.map((item, vIdx) => {
+                  const startAngle = vIdx * angleStep;
+                  const endAngle = (vIdx + 1) * angleStep;
+                  const frac = item.val / maxVal;
+                  const r0 = isReversed ? Math.min(outerR - 3, outerR - frac * spanR) : innerBase;
+                  const r1 = isReversed ? outerR : Math.max(innerBase + 4, innerBase + frac * spanR);
+                  const d = arcPath({
+                    innerRadius: r0,
+                    outerRadius: r1,
+                    startAngle,
+                    endAngle,
+                    padAngle: visible.length > 1 ? 0.015 : 0
+                  });
+                  const midAngle = (startAngle + endAngle) / 2 - Math.PI / 2;
+                  const lblR = outerR + 14;
+                  const lx = Math.cos(midAngle) * lblR;
+                  const ly = Math.sin(midAngle) * lblR;
+                  const isActive = ctx.highlightedSeriesId === item.cat;
+                  const midR = (r0 + r1) / 2;
+
+                  return (
+                    <g key={item.cat}>
+                      <path
+                        data-glimmer-role="datum"
+                        data-glimmer-series={singleSeries.id}
+                        data-glimmer-index={item.index}
+                        data-glimmer-x={item.cat}
+                        data-glimmer-y={item.val}
+                        d={d}
+                        fill={item.color}
+                        fillOpacity={isActive ? 0.96 : 0.8}
+                        stroke={themeTokens.background}
+                        strokeWidth={1.6}
+                        style={{ cursor: "pointer" }}
+                        onPointerMove={() =>
+                          ctx.setInteraction({
+                            mode: "hovering",
+                            activeIndex: item.index,
+                            focusedSeriesIndex: 0,
+                            activeXLabel: item.cat,
+                            pointerX: cx + Math.cos(midAngle) * midR,
+                            pointerY: cy + Math.sin(midAngle) * midR,
+                            items: [
+                              {
+                                seriesId: singleSeries.id,
+                                label: item.cat,
+                                color: item.color,
+                                value: item.val,
+                                formattedValue: formatValue(item.val, fmt)
+                              }
+                            ]
+                          })
+                        }
+                        onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                      />
+                      {props.showLabels !== false && outerR >= 44 ? (
+                        <text
+                          x={Number(lx.toFixed(1))}
+                          y={Number((ly + 3.5).toFixed(1))}
+                          textAnchor={Math.abs(lx) < 8 ? "middle" : lx > 0 ? "start" : "end"}
+                          fill={themeTokens.mutedForeground}
+                          fontSize={10.5}
+                          fontWeight={500}
+                        >
+                          {item.cat}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          );
+        }
+
+        // Multi-series Nightingale (grouped angular sub-wedges or stacked radial wedges)
+        const visibleSeries = seriesMeta
+          .map((sm, sIdx) => ({ ...sm, sIdx }))
+          .filter((sm) => !ctx.hiddenSeries.has(sm.id));
+        const maxVal =
+          effStackMode === "stacked"
+            ? Math.max(
+                1e-9,
+                ...entries.map((e) => visibleSeries.reduce((acc, vs) => acc + (e.values[vs.sIdx] ?? 0), 0))
+              )
+            : Math.max(
+                1e-9,
+                ...entries.flatMap((e) => visibleSeries.map((vs) => e.values[vs.sIdx] ?? 0))
+              );
+        const angleStep = entries.length > 0 ? (Math.PI * 2) / entries.length : Math.PI * 2;
 
         return (
           <g
@@ -1409,9 +1975,10 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
             data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
             transform={`translate(${Number(cx.toFixed(2))},${Number(cy.toFixed(2))})`}
           >
-            {/* Concentric polar grid rings & value labels */}
+            {/* Concentric polar grid rings */}
             {ringFracs.map((f) => {
-              const r = outerR * f;
+              const r = innerBase + spanR * f;
+              const labelVal = isReversed ? maxVal * (1 - f) : maxVal * f;
               return (
                 <g key={`polar-ring-${f}`}>
                   <circle
@@ -1430,82 +1997,566 @@ export function PolarAreaChart<TDatum = Record<string, unknown>>(
                     fontSize={9.5}
                     style={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {formatValue(maxVal * f, fmt)}
+                    {formatValue(labelVal, fmt)}
                   </text>
                 </g>
               );
             })}
 
-            {/* Equal-angle wedges */}
-            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="polarArea">
-              {visible.map((item, vIdx) => {
-                const startAngle = vIdx * angleStep;
-                const endAngle = (vIdx + 1) * angleStep;
-                const r = Math.max(4, (item.val / maxVal) * outerR);
-                const d = arcPath({
-                  innerRadius: 0,
-                  outerRadius: r,
-                  startAngle,
-                  endAngle,
-                  padAngle: visible.length > 1 ? 0.015 : 0
-                });
-                const midAngle = (startAngle + endAngle) / 2 - Math.PI / 2;
-                const lblR = outerR + 14;
-                const lx = Math.cos(midAngle) * lblR;
-                const ly = Math.sin(midAngle) * lblR;
-                const isActive = ctx.highlightedSeriesId === item.cat;
+            {/* Category perimeter labels */}
+            {props.showLabels !== false && outerR >= 44
+              ? entries.map((entry, idx) => {
+                  const midAngle = (idx + 0.5) * angleStep - Math.PI / 2;
+                  const lblR = outerR + 14;
+                  const lx = Math.cos(midAngle) * lblR;
+                  const ly = Math.sin(midAngle) * lblR;
+                  return (
+                    <text
+                      key={`lbl-${entry.cat}`}
+                      x={Number(lx.toFixed(1))}
+                      y={Number((ly + 3.5).toFixed(1))}
+                      textAnchor={Math.abs(lx) < 8 ? "middle" : lx > 0 ? "start" : "end"}
+                      fill={themeTokens.mutedForeground}
+                      fontSize={10.5}
+                      fontWeight={500}
+                    >
+                      {entry.cat}
+                    </text>
+                  );
+                })
+              : null}
 
-                return (
-                  <g key={item.cat}>
+            {/* Series wedges */}
+            {visibleSeries.map((vs, vPos) => {
+              const isHighlighted = ctx.highlightedSeriesId === vs.id;
+              return (
+                <g key={vs.id} data-glimmer-role="series" data-glimmer-series={vs.id} data-glimmer-mark="polarArea">
+                  {entries.map((entry, idx) => {
+                    const val = entry.values[vs.sIdx] ?? 0;
+                    const catStart = idx * angleStep;
+                    const catEnd = (idx + 1) * angleStep;
+                    let startAngle = catStart;
+                    let endAngle = catEnd;
+                    let r0 = innerBase;
+                    let r1 = outerR;
+
+                    if (effStackMode === "grouped") {
+                      const pad = entries.length > 1 ? angleStep * 0.06 : 0;
+                      const usable = Math.max(0.01, angleStep - pad);
+                      const subStep = usable / Math.max(1, visibleSeries.length);
+                      startAngle = catStart + pad / 2 + vPos * subStep;
+                      endAngle = startAngle + subStep;
+                      const frac = val / maxVal;
+                      r0 = isReversed ? Math.min(outerR - 2, outerR - frac * spanR) : innerBase;
+                      r1 = isReversed ? outerR : Math.max(innerBase + 2, innerBase + frac * spanR);
+                    } else {
+                      let prevSum = 0;
+                      for (let k = 0; k < vPos; k++) {
+                        prevSum += entry.values[visibleSeries[k]!.sIdx] ?? 0;
+                      }
+                      const f0 = prevSum / maxVal;
+                      const f1 = (prevSum + val) / maxVal;
+                      if (f1 <= f0 + 1e-5) return null;
+                      r0 = isReversed ? outerR - f1 * spanR : innerBase + f0 * spanR;
+                      r1 = isReversed ? outerR - f0 * spanR : innerBase + f1 * spanR;
+                    }
+
+                    const d = arcPath({
+                      innerRadius: Math.max(0, r0),
+                      outerRadius: Math.max(r0 + 1, r1),
+                      startAngle,
+                      endAngle,
+                      padAngle: effStackMode === "stacked" && entries.length > 1 ? 0.012 : 0.004
+                    });
+                    const midAngle = (startAngle + endAngle) / 2 - Math.PI / 2;
+                    const midR = (r0 + r1) / 2;
+
+                    return (
+                      <path
+                        key={`${vs.id}-${entry.cat}`}
+                        data-glimmer-role="datum"
+                        data-glimmer-series={vs.id}
+                        data-glimmer-index={entry.index}
+                        data-glimmer-x={entry.cat}
+                        data-glimmer-y={val}
+                        d={d}
+                        fill={vs.color}
+                        fillOpacity={isHighlighted ? 0.96 : 0.82}
+                        stroke={themeTokens.background}
+                        strokeWidth={1.2}
+                        style={{ cursor: "pointer" }}
+                        onPointerMove={() =>
+                          ctx.setInteraction({
+                            mode: "hovering",
+                            activeIndex: entry.index,
+                            focusedSeriesIndex: vs.sIdx,
+                            activeXLabel: entry.cat,
+                            pointerX: cx + Math.cos(midAngle) * midR,
+                            pointerY: cy + Math.sin(midAngle) * midR,
+                            items: visibleSeries.map((s) => ({
+                              seriesId: s.id,
+                              label: s.label,
+                              color: s.color,
+                              value: entry.values[s.sIdx] ?? 0,
+                              formattedValue: formatValue(entry.values[s.sIdx] ?? 0, s.format)
+                            }))
+                          })
+                        }
+                        onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+export function NightingaleChart<TDatum = Record<string, unknown>>(
+  props: PolarAreaChartProps<TDatum>
+): React.ReactElement {
+  return <PolarAreaChart {...props} />;
+}
+
+/* ============================================================================
+ * 8. RadialColumnChart — Discrete Angular Columns around a Polar Inner Ring
+ * ========================================================================== */
+
+export interface RadialColumnChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly categoryField?: (keyof TDatum & string) | string;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly seriesFields?: readonly ((keyof TDatum & string) | string)[];
+  readonly stackMode?: "grouped" | "stacked" | "normalized";
+  readonly innerRadiusRatio?: number;
+  readonly columnWidthRatio?: number;
+  readonly reversed?: boolean;
+  readonly showLabels?: boolean;
+  readonly format?: ValueFormatPreset;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly children?: React.ReactNode;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+export function RadialColumnChart<TDatum = Record<string, unknown>>(
+  props: RadialColumnChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 340 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const parsed = useMemo(
+    () => parseCartesianChildren(props.children, "radialColumn", props.data),
+    [props.children, props.data]
+  );
+
+  const firstRow = props.data[0] as Record<string, unknown> | undefined;
+  const catField =
+    props.categoryField ??
+    props._specOverride?.series[0]?.categoryKey ??
+    props._specOverride?.x?.field ??
+    parsed.x?.field ??
+    (firstRow
+      ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "name"
+      : "name");
+
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : firstRow
+        ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value"
+        : "value");
+
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const isReversed = props.reversed ?? props._specOverride?.reversed ?? false;
+  const innerRatio = Math.max(
+    0.1,
+    Math.min(0.75, props.innerRadiusRatio ?? props._specOverride?.innerRadiusRatio ?? 0.28)
+  );
+  const colWidthRatio = Math.max(0.15, Math.min(0.96, props.columnWidthRatio ?? 0.68));
+
+  const resolvedSeries = useMemo(() => {
+    if (props._specOverride?.series && props._specOverride.series.length > 0) {
+      return props._specOverride.series;
+    }
+    if (props.seriesFields && props.seriesFields.length > 0) {
+      return props.seriesFields.map((f) => ({
+        id: f,
+        mark: "radialColumn" as const,
+        key: f,
+        categoryKey: catField,
+        label: humanizeKey(f),
+        format: fmt,
+        ...(props.stackMode === "stacked" || props.stackMode === "normalized"
+          ? { stackId: "radialCol" }
+          : {}),
+        ...(props.stackMode === "normalized" ? { stackOffset: "expand" as const } : {})
+      }));
+    }
+    if (props.valueField === undefined && parsed.series.length > 0 && React.Children.count(props.children) > 0) {
+      return parsed.series.map((s) => ({ ...s, mark: "radialColumn" as const, categoryKey: catField }));
+    }
+    return [
+      {
+        id: valField,
+        mark: "radialColumn" as const,
+        key: valField,
+        categoryKey: catField,
+        label: humanizeKey(valField),
+        format: fmt
+      }
+    ];
+  }, [
+    props._specOverride?.series,
+    props.seriesFields,
+    props.valueField,
+    props.stackMode,
+    props.children,
+    parsed.series,
+    catField,
+    valField,
+    fmt
+  ]);
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "radialColumn",
+        ...(isReversed ? { reversed: true } : {}),
+        ...(props.innerRadiusRatio !== undefined ? { innerRadiusRatio: innerRatio } : {}),
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: props.data,
+        x: { field: catField },
+        series: resolvedSeries
+      },
+    [
+      props._specOverride,
+      props.id,
+      isReversed,
+      props.innerRadiusRatio,
+      innerRatio,
+      props.title,
+      props.description,
+      props.data,
+      catField,
+      resolvedSeries
+    ]
+  );
+
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        userMargin: { top: 20, right: 24, bottom: 20, left: 24 }
+      }),
+    [width, height]
+  );
+
+  const isMultiSeries = spec.series.length > 1;
+  const effStackMode: "grouped" | "stacked" | "normalized" =
+    props.stackMode ??
+    (spec.series.some((s) => s.stackOffset === "expand")
+      ? "normalized"
+      : spec.series.some((s) => Boolean(s.stackId))
+        ? "stacked"
+        : "grouped");
+
+  const seriesMeta = useMemo(
+    () =>
+      spec.series.map((s, sIdx) => {
+        const key = typeof s.key === "string" ? s.key : valField;
+        const id = s.id ?? key;
+        return {
+          id,
+          key,
+          label: s.label ?? humanizeKey(id),
+          format: s.format ?? fmt,
+          color: s.color ?? themeTokens.palette[sIdx % themeTokens.palette.length] ?? "#2563eb"
+        };
+      }),
+    [spec.series, valField, fmt, themeTokens.palette]
+  );
+
+  const entries = useMemo(
+    () =>
+      props.data.map((d, idx) => {
+        const rec = d as Record<string, unknown>;
+        const cat = String(rec?.[catField] ?? `Col ${idx + 1}`);
+        const values = seriesMeta.map((sm) => {
+          const raw = rec?.[sm.key];
+          return isFiniteNumber(raw) ? Math.max(0, raw) : 0;
+        });
+        const catColor = themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb";
+        return { index: idx, cat, values, catColor };
+      }),
+    [props.data, catField, seriesMeta, themeTokens.palette]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="radialColumn"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={entries.length}
+      seriesCount={seriesMeta.length}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(idx) => {
+        const e = entries[idx];
+        if (!e) return null;
+        return {
+          xLabel: e.cat,
+          px: viewport.width / 2,
+          py: viewport.height / 3,
+          items: seriesMeta.map((sm, sIdx) => ({
+            seriesId: sm.id,
+            label: isMultiSeries ? sm.label : e.cat,
+            color: isMultiSeries ? sm.color : e.catColor,
+            value: e.values[sIdx] ?? 0,
+            formattedValue: formatValue(e.values[sIdx] ?? 0, sm.format)
+          }))
+        };
+      }}
+      footerSlot={(ctx) => (
+        <RenderLegendBar
+          items={
+            isMultiSeries
+              ? seriesMeta.map((sm) => ({ id: sm.id, label: sm.label, color: sm.color }))
+              : entries.map((e) => ({ id: e.cat, label: e.cat, color: e.catColor }))
+          }
+          hiddenSeries={ctx.hiddenSeries}
+          onToggle={ctx.toggleSeries}
+          onHover={ctx.setHighlightedSeriesId}
+          theme={themeTokens}
+        />
+      )}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const cx = viewport.plotBox.x + viewport.plotBox.width / 2;
+        const cy = viewport.plotBox.y + viewport.plotBox.height / 2;
+        const outerR = Math.max(
+          32,
+          Math.min(viewport.plotBox.width * 0.36, viewport.plotBox.height * 0.42)
+        );
+        const innerR = outerR * innerRatio;
+        const spanR = Math.max(8, outerR - innerR);
+
+        const visibleSeries = isMultiSeries
+          ? seriesMeta
+              .map((sm, sIdx) => ({ ...sm, sIdx }))
+              .filter((sm) => !ctx.hiddenSeries.has(sm.id))
+          : seriesMeta.map((sm, sIdx) => ({ ...sm, sIdx }));
+
+        const visibleEntries = isMultiSeries
+          ? entries
+          : entries.filter((e) => !ctx.hiddenSeries.has(e.cat));
+
+        const maxVal =
+          effStackMode === "stacked"
+            ? Math.max(
+                1e-9,
+                ...visibleEntries.map((e) =>
+                  visibleSeries.reduce((acc, vs) => acc + (e.values[vs.sIdx] ?? 0), 0)
+                )
+              )
+            : Math.max(
+                1e-9,
+                ...visibleEntries.flatMap((e) => visibleSeries.map((vs) => e.values[vs.sIdx] ?? 0))
+              );
+
+        const nCats = Math.max(1, visibleEntries.length);
+        const catStep = (Math.PI * 2) / nCats;
+        const ringFracs = [0, 0.33, 0.66, 1] as const;
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
+            transform={`translate(${Number(cx.toFixed(2))},${Number(cy.toFixed(2))})`}
+          >
+            {/* Concentric rings including hollow inner base circle */}
+            {ringFracs.map((f) => {
+              const r = innerR + spanR * f;
+              return (
+                <circle
+                  key={`rc-ring-${f}`}
+                  cx={0}
+                  cy={0}
+                  r={Number(r.toFixed(2))}
+                  fill="none"
+                  stroke={f === 0 ? themeTokens.axisColor : themeTokens.gridColor}
+                  strokeDasharray={f > 0 && f < 1 ? "3 3" : undefined}
+                  strokeWidth={f === 0 ? 1.2 : 1}
+                />
+              );
+            })}
+
+            {/* Category spokes & perimeter labels */}
+            {visibleEntries.map((entry, idx) => {
+              const spokeAngle = idx * catStep - Math.PI / 2;
+              const midAngle = (idx + 0.5) * catStep - Math.PI / 2;
+              const lblR = outerR + 15;
+              const lx = Math.cos(midAngle) * lblR;
+              const ly = Math.sin(midAngle) * lblR;
+
+              return (
+                <g key={`spoke-${entry.cat}`}>
+                  <line
+                    x1={Number((Math.cos(spokeAngle) * innerR).toFixed(1))}
+                    y1={Number((Math.sin(spokeAngle) * innerR).toFixed(1))}
+                    x2={Number((Math.cos(spokeAngle) * outerR).toFixed(1))}
+                    y2={Number((Math.sin(spokeAngle) * outerR).toFixed(1))}
+                    stroke={themeTokens.gridColor}
+                    strokeOpacity={0.65}
+                    strokeWidth={0.9}
+                  />
+                  {props.showLabels !== false && outerR >= 42 ? (
+                    <text
+                      x={Number(lx.toFixed(1))}
+                      y={Number((ly + 3.5).toFixed(1))}
+                      textAnchor={Math.abs(lx) < 8 ? "middle" : lx > 0 ? "start" : "end"}
+                      fill={themeTokens.mutedForeground}
+                      fontSize={10.5}
+                      fontWeight={500}
+                    >
+                      {entry.cat}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+
+            {/* Discrete angular columns */}
+            {visibleSeries.map((vs, vPos) => (
+              <g
+                key={vs.id}
+                data-glimmer-role="series"
+                data-glimmer-series={vs.id}
+                data-glimmer-mark="radialColumn"
+              >
+                {visibleEntries.map((entry, cPos) => {
+                  const val = entry.values[vs.sIdx] ?? 0;
+                  const sectorCenter = (cPos + 0.5) * catStep;
+                  const colSpan = catStep * colWidthRatio;
+                  const colStart = sectorCenter - colSpan / 2;
+
+                  let startAngle = colStart;
+                  let endAngle = colStart + colSpan;
+                  let r0 = innerR;
+                  let r1 = outerR;
+
+                  if (isMultiSeries && effStackMode === "grouped") {
+                    const subSpan = colSpan / Math.max(1, visibleSeries.length);
+                    startAngle = colStart + vPos * subSpan;
+                    endAngle = startAngle + subSpan;
+                    const frac = val / maxVal;
+                    r0 = isReversed ? Math.min(outerR - 2, outerR - frac * spanR) : innerR;
+                    r1 = isReversed ? outerR : Math.max(innerR + 2, innerR + frac * spanR);
+                  } else if (isMultiSeries && (effStackMode === "stacked" || effStackMode === "normalized")) {
+                    const catSum = visibleSeries.reduce((acc, s) => acc + (entry.values[s.sIdx] ?? 0), 0);
+                    const denom = effStackMode === "normalized" ? Math.max(1e-9, catSum) : maxVal;
+                    let prevSum = 0;
+                    for (let k = 0; k < vPos; k++) {
+                      prevSum += entry.values[visibleSeries[k]!.sIdx] ?? 0;
+                    }
+                    const f0 = prevSum / denom;
+                    const f1 = (prevSum + val) / denom;
+                    if (f1 <= f0 + 1e-5) return null;
+                    r0 = isReversed ? outerR - f1 * spanR : innerR + f0 * spanR;
+                    r1 = isReversed ? outerR - f0 * spanR : innerR + f1 * spanR;
+                  } else {
+                    const frac = effStackMode === "normalized" ? (val > 0 ? 1 : 0) : val / maxVal;
+                    r0 = isReversed ? Math.min(outerR - 2, outerR - frac * spanR) : innerR;
+                    r1 = isReversed ? outerR : Math.max(innerR + 2, innerR + frac * spanR);
+                  }
+
+                  const fillCol = isMultiSeries ? vs.color : entry.catColor;
+                  const d = arcPath({
+                    innerRadius: Math.max(0, r0),
+                    outerRadius: Math.max(r0 + 1, r1),
+                    startAngle,
+                    endAngle,
+                    padAngle: isMultiSeries && effStackMode === "grouped" ? 0.005 : 0
+                  });
+                  const midAngle = (startAngle + endAngle) / 2 - Math.PI / 2;
+                  const midR = (r0 + r1) / 2;
+
+                  return (
                     <path
+                      key={`${vs.id}-${entry.cat}`}
                       data-glimmer-role="datum"
-                      data-glimmer-series={valField}
-                      data-glimmer-index={item.index}
-                      data-glimmer-x={item.cat}
-                      data-glimmer-y={item.val}
+                      data-glimmer-series={vs.id}
+                      data-glimmer-index={entry.index}
+                      data-glimmer-x={entry.cat}
+                      data-glimmer-y={val}
                       d={d}
-                      fill={item.color}
-                      fillOpacity={isActive ? 0.96 : 0.8}
+                      fill={fillCol}
+                      fillOpacity={0.88}
                       stroke={themeTokens.background}
-                      strokeWidth={1.6}
+                      strokeWidth={1}
                       style={{ cursor: "pointer" }}
                       onPointerMove={() =>
                         ctx.setInteraction({
                           mode: "hovering",
-                          activeIndex: item.index,
-                          focusedSeriesIndex: 0,
-                          activeXLabel: item.cat,
-                          pointerX: cx + Math.cos(midAngle) * (r * 0.65),
-                          pointerY: cy + Math.sin(midAngle) * (r * 0.65),
-                          items: [
-                            {
-                              seriesId: valField,
-                              label: item.cat,
-                              color: item.color,
-                              value: item.val,
-                              formattedValue: formatValue(item.val, fmt)
-                            }
-                          ]
+                          activeIndex: entry.index,
+                          focusedSeriesIndex: vs.sIdx,
+                          activeXLabel: entry.cat,
+                          pointerX: cx + Math.cos(midAngle) * midR,
+                          pointerY: cy + Math.sin(midAngle) * midR,
+                          items: isMultiSeries
+                            ? visibleSeries.map((s) => ({
+                                seriesId: s.id,
+                                label: s.label,
+                                color: s.color,
+                                value: entry.values[s.sIdx] ?? 0,
+                                formattedValue: formatValue(entry.values[s.sIdx] ?? 0, s.format)
+                              }))
+                            : [
+                                {
+                                  seriesId: vs.id,
+                                  label: entry.cat,
+                                  color: fillCol,
+                                  value: val,
+                                  formattedValue: formatValue(val, vs.format)
+                                }
+                              ]
                         })
                       }
                       onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
                     />
-                    {props.showLabels !== false && outerR >= 44 ? (
-                      <text
-                        x={Number(lx.toFixed(1))}
-                        y={Number((ly + 3.5).toFixed(1))}
-                        textAnchor={Math.abs(lx) < 8 ? "middle" : lx > 0 ? "start" : "end"}
-                        fill={themeTokens.mutedForeground}
-                        fontSize={10.5}
-                        fontWeight={500}
-                      >
-                        {item.cat}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </g>
+                  );
+                })}
+              </g>
+            ))}
           </g>
         );
       }}

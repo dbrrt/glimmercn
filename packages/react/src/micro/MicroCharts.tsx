@@ -5,7 +5,8 @@ import {
   isFiniteNumber,
   linePath,
   scaleLinear,
-  type CurveType
+  type CurveType,
+  type ValueFormatPreset
 } from "@glimmercn/primitives";
 import {
   computeChartDigest,
@@ -15,9 +16,11 @@ import {
 } from "@glimmercn/digest";
 import {
   ChartRoot,
+  IDLE_INTERACTION,
   resolveThemeTokens,
   solveAutoMargins
 } from "../context/ChartContext.js";
+import { RenderTooltipOverlay } from "../interaction/Overlays.js";
 import { LineChart, type CartesianChartProps } from "../cartesian/CartesianCharts.js";
 
 export interface SparklineProps<TDatum = Record<string, unknown>> {
@@ -351,5 +354,547 @@ export function FacetGrid<TDatum = Record<string, unknown>>(
         </div>
       ))}
     </div>
+  );
+}
+
+export interface LinearGaugeSegment {
+  readonly stop: number;
+  readonly color?: string;
+  readonly label?: string;
+}
+
+export interface LinearGaugeChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data?: readonly TDatum[];
+  readonly value?: number;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly min?: number;
+  readonly max?: number;
+  readonly target?: number;
+  readonly ranges?: readonly number[];
+  readonly segments?: readonly LinearGaugeSegment[];
+  readonly layout?: "horizontal" | "vertical";
+  readonly format?: ValueFormatPreset;
+  readonly label?: string;
+  readonly color?: string;
+  readonly showLabels?: boolean;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+export function LinearGaugeChart<TDatum = Record<string, unknown>>(
+  props: LinearGaugeChartProps<TDatum>
+): React.ReactElement {
+  const layout: "horizontal" | "vertical" =
+    props.layout ?? props._specOverride?.layout ?? "horizontal";
+  const [size, setSize] = useState({
+    width: props.width ?? (layout === "vertical" ? 200 : 560),
+    height: props.height ?? (layout === "vertical" ? 300 : 120)
+  });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const candidateRows = props._specOverride?.data ?? props.data;
+  const sampleRow = candidateRows?.[0] as Record<string, unknown> | undefined;
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : sampleRow
+        ? Object.keys(sampleRow).find((k) => typeof sampleRow[k] === "number") ?? "value"
+        : "value");
+
+  const rows: readonly TDatum[] = useMemo(() => {
+    if (props._specOverride?.data && props._specOverride.data.length > 0) {
+      return props._specOverride.data;
+    }
+    if (props.data && props.data.length > 0) return props.data;
+    if (props.value !== undefined) {
+      return [
+        {
+          label: props.label ?? props.title ?? "Linear Gauge",
+          [valField]: props.value
+        } as unknown as TDatum
+      ];
+    }
+    return [];
+  }, [props._specOverride?.data, props.data, props.value, props.label, props.title, valField]);
+
+  const firstRec = rows[0] as Record<string, unknown> | undefined;
+  const rawVal = props.value ?? (firstRec ? firstRec[valField] : undefined);
+  const actualVal = isFiniteNumber(rawVal) ? rawVal : 0;
+
+  const minVal = props.min ?? props._specOverride?.min ?? 0;
+  const derivedStops = useMemo(() => {
+    if (props.segments && props.segments.length > 0) {
+      return props.segments.map((s) => s.stop);
+    }
+    return props.ranges ?? props._specOverride?.ranges;
+  }, [props.segments, props.ranges, props._specOverride?.ranges]);
+
+  const maxVal = Math.max(
+    minVal + 1e-6,
+    props.max ??
+      props._specOverride?.max ??
+      (derivedStops && derivedStops.length > 0 ? Math.max(...derivedStops) : 100)
+  );
+  const targetVal = props.target ?? props._specOverride?.target;
+  const clampedVal = Math.max(minVal, Math.min(maxVal, actualVal));
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "number";
+  const showLabels = props.showLabels ?? props._specOverride?.showLabels ?? true;
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "linearGauge",
+        layout,
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        min: minVal,
+        max: maxVal,
+        ...(targetVal !== undefined ? { target: targetVal } : {}),
+        ...(derivedStops ? { ranges: derivedStops } : {}),
+        data: rows,
+        series: [
+          {
+            id: valField,
+            mark: "linearGauge",
+            key: valField,
+            label: props.label ?? humanizeKey(valField),
+            format: fmt,
+            ...(props.color ? { color: props.color } : {})
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      layout,
+      props.title,
+      props.description,
+      minVal,
+      maxVal,
+      targetVal,
+      derivedStops,
+      rows,
+      valField,
+      props.label,
+      fmt,
+      props.color
+    ]
+  );
+
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        userMargin:
+          layout === "vertical"
+            ? { top: 20, right: 28, bottom: 20, left: 28 }
+            : { top: 18, right: 24, bottom: 26, left: 24 }
+      }),
+    [width, height, layout]
+  );
+
+  const activeColor =
+    props.color ?? spec.series[0]?.color ?? themeTokens.palette[0] ?? "#2563eb";
+  const subtitle =
+    props.label ??
+    (firstRec && typeof firstRec.label === "string"
+      ? firstRec.label
+      : spec.series[0]?.label ?? humanizeKey(valField));
+
+  const resolvedBands = useMemo(() => {
+    const defaultBandColors = ["#10b981", "#f59e0b", "#ef4444", "#6366f1"];
+    if (props.segments && props.segments.length > 0) {
+      const sorted = [...props.segments]
+        .filter((s) => s.stop > minVal)
+        .sort((a, b) => a.stop - b.stop);
+      let cursor = minVal;
+      return sorted.map((seg, i) => {
+        const b = {
+          from: cursor,
+          to: Math.min(maxVal, seg.stop),
+          color: seg.color ?? defaultBandColors[i % defaultBandColors.length]!,
+          ...(seg.label ? { label: seg.label } : {})
+        };
+        cursor = b.to;
+        return b;
+      });
+    }
+    if (derivedStops && derivedStops.length > 0) {
+      const sorted = [...derivedStops]
+        .filter((s) => s > minVal && s <= maxVal)
+        .sort((a, b) => a - b);
+      if (sorted[sorted.length - 1]! < maxVal) sorted.push(maxVal);
+      let cursor = minVal;
+      return sorted.map((stop, i) => {
+        const b = {
+          from: cursor,
+          to: stop,
+          color: defaultBandColors[i % defaultBandColors.length]!
+        };
+        cursor = stop;
+        return b;
+      });
+    }
+    return [];
+  }, [props.segments, derivedStops, minVal, maxVal]);
+
+  const ticks = useMemo(() => {
+    const count = 5;
+    return Array.from({ length: count }, (_, i) => minVal + ((maxVal - minVal) * i) / (count - 1));
+  }, [minVal, maxVal]);
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="linearGauge"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={Math.max(1, rows.length)}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={() => ({
+        xLabel: subtitle || (spec.title ?? "Linear Gauge"),
+        px: viewport.width / 2,
+        py: viewport.height / 2,
+        items: [
+          {
+            seriesId: valField,
+            label: subtitle || "Current",
+            color: activeColor,
+            value: actualVal,
+            formattedValue: formatValue(actualVal, fmt)
+          },
+          ...(targetVal !== undefined
+            ? [
+                {
+                  seriesId: "target",
+                  label: "Target",
+                  color: "#e11d48",
+                  value: targetVal,
+                  formattedValue: formatValue(targetVal, fmt)
+                }
+              ]
+            : [])
+        ]
+      })}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const plotW = viewport.plotBox.width;
+        const plotH = viewport.plotBox.height;
+
+        const fireHover = (px: number, py: number) =>
+          ctx.setInteraction({
+            mode: "hovering",
+            activeIndex: 0,
+            focusedSeriesIndex: 0,
+            activeXLabel: subtitle || (spec.title ?? "Linear Gauge"),
+            pointerX: viewport.plotBox.x + px,
+            pointerY: viewport.plotBox.y + py,
+            items: [
+              {
+                seriesId: valField,
+                label: subtitle || "Current",
+                color: activeColor,
+                value: actualVal,
+                formattedValue: formatValue(actualVal, fmt)
+              },
+              ...(targetVal !== undefined
+                ? [
+                    {
+                      seriesId: "target",
+                      label: "Target",
+                      color: "#e11d48",
+                      value: targetVal,
+                      formattedValue: formatValue(targetVal, fmt)
+                    }
+                  ]
+                : [])
+            ]
+          });
+
+        if (layout === "vertical") {
+          const ySc = scaleLinear({ domain: [minVal, maxVal], range: [plotH, 0] });
+          const trackW = Math.max(20, Math.min(36, plotW * 0.28));
+          const trackX = plotW * 0.36 - trackW / 2;
+          const barW = trackW * 0.56;
+          const barX = trackX + (trackW - barW) / 2;
+          const valY = ySc(clampedVal);
+          const minY = ySc(minVal);
+
+          return (
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${plotW},${plotH}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              {/* Background track */}
+              <rect
+                x={Number(trackX.toFixed(1))}
+                y={0}
+                width={Number(trackW.toFixed(1))}
+                height={Number(plotH.toFixed(1))}
+                rx={5}
+                fill={themeTokens.gridColor}
+              />
+
+              {/* Threshold segment bands */}
+              {resolvedBands.map((band, idx) => {
+                const yTop = ySc(band.to);
+                const yBot = ySc(band.from);
+                return (
+                  <rect
+                    key={`vband-${idx}`}
+                    data-glimmer-role="linear-gauge-segment"
+                    x={Number(trackX.toFixed(1))}
+                    y={Number(yTop.toFixed(1))}
+                    width={Number(trackW.toFixed(1))}
+                    height={Number(Math.max(0, yBot - yTop).toFixed(1))}
+                    fill={band.color}
+                    fillOpacity={0.22}
+                  />
+                );
+              })}
+
+              {/* Active value fill bar */}
+              <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="linearGauge">
+                <rect
+                  data-glimmer-role="datum"
+                  data-glimmer-series={valField}
+                  data-glimmer-index={0}
+                  data-glimmer-x={subtitle || "Gauge"}
+                  data-glimmer-y={actualVal}
+                  x={Number(barX.toFixed(1))}
+                  y={Number(valY.toFixed(1))}
+                  width={Number(barW.toFixed(1))}
+                  height={Number(Math.max(2, minY - valY).toFixed(1))}
+                  rx={3}
+                  fill={activeColor}
+                  style={{ cursor: "pointer" }}
+                  onPointerMove={() => fireHover(barX + barW / 2, valY)}
+                  onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                />
+              </g>
+
+              {/* Target line */}
+              {targetVal !== undefined ? (
+                <line
+                  data-glimmer-role="linear-gauge-target"
+                  x1={Number((trackX - 5).toFixed(1))}
+                  x2={Number((trackX + trackW + 5).toFixed(1))}
+                  y1={Number(ySc(Math.max(minVal, Math.min(maxVal, targetVal))).toFixed(1))}
+                  y2={Number(ySc(Math.max(minVal, Math.min(maxVal, targetVal))).toFixed(1))}
+                  stroke="#e11d48"
+                  strokeWidth={2.5}
+                />
+              ) : null}
+
+              {/* Scale ticks & readout */}
+              {showLabels
+                ? ticks.map((t, idx) => {
+                    const ty = ySc(t);
+                    return (
+                      <g key={`vtick-${idx}`}>
+                        <line
+                          x1={Number((trackX + trackW + 2).toFixed(1))}
+                          x2={Number((trackX + trackW + 7).toFixed(1))}
+                          y1={Number(ty.toFixed(1))}
+                          y2={Number(ty.toFixed(1))}
+                          stroke={themeTokens.axisColor}
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={Number((trackX + trackW + 11).toFixed(1))}
+                          y={Number((ty + 3.5).toFixed(1))}
+                          textAnchor="start"
+                          fill={themeTokens.mutedForeground}
+                          fontSize={10}
+                          style={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          {formatValue(t, fmt)}
+                        </text>
+                      </g>
+                    );
+                  })
+                : null}
+
+              {showLabels ? (
+                <text
+                  x={Number((trackX + trackW / 2).toFixed(1))}
+                  y={-6}
+                  textAnchor="middle"
+                  fill={themeTokens.foreground}
+                  fontSize={12}
+                  fontWeight={700}
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {formatValue(actualVal, fmt)}
+                </text>
+              ) : null}
+            </g>
+          );
+        }
+
+        // Horizontal linear gauge
+        const xSc = scaleLinear({ domain: [minVal, maxVal], range: [0, plotW] });
+        const trackH = Math.max(18, Math.min(32, plotH * 0.44));
+        const trackY = plotH * 0.44 - trackH / 2;
+        const barH = trackH * 0.56;
+        const barY = trackY + (trackH - barH) / 2;
+        const valX = xSc(clampedVal);
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${plotW},${plotH}`}
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            {/* Header label + current KPI value */}
+            {showLabels ? (
+              <>
+                <text
+                  x={0}
+                  y={Number(Math.max(10, trackY - 7).toFixed(1))}
+                  textAnchor="start"
+                  fill={themeTokens.mutedForeground}
+                  fontSize={11}
+                  fontWeight={500}
+                >
+                  {subtitle}
+                </text>
+                <text
+                  x={Number(plotW.toFixed(1))}
+                  y={Number(Math.max(10, trackY - 7).toFixed(1))}
+                  textAnchor="end"
+                  fill={themeTokens.foreground}
+                  fontSize={12.5}
+                  fontWeight={700}
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {targetVal !== undefined
+                    ? `${formatValue(actualVal, fmt)} / ${formatValue(targetVal, fmt)}`
+                    : formatValue(actualVal, fmt)}
+                </text>
+              </>
+            ) : null}
+
+            {/* Background track */}
+            <rect
+              x={0}
+              y={Number(trackY.toFixed(1))}
+              width={Number(plotW.toFixed(1))}
+              height={Number(trackH.toFixed(1))}
+              rx={5}
+              fill={themeTokens.gridColor}
+            />
+
+            {/* Threshold segment bands */}
+            {resolvedBands.map((band, idx) => {
+              const x0 = xSc(band.from);
+              const x1 = xSc(band.to);
+              return (
+                <rect
+                  key={`hband-${idx}`}
+                  data-glimmer-role="linear-gauge-segment"
+                  x={Number(x0.toFixed(1))}
+                  y={Number(trackY.toFixed(1))}
+                  width={Number(Math.max(0, x1 - x0).toFixed(1))}
+                  height={Number(trackH.toFixed(1))}
+                  fill={band.color}
+                  fillOpacity={0.22}
+                />
+              );
+            })}
+
+            {/* Active value fill bar */}
+            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="linearGauge">
+              <rect
+                data-glimmer-role="datum"
+                data-glimmer-series={valField}
+                data-glimmer-index={0}
+                data-glimmer-x={subtitle || "Gauge"}
+                data-glimmer-y={actualVal}
+                x={0}
+                y={Number(barY.toFixed(1))}
+                width={Number(Math.max(2, valX).toFixed(1))}
+                height={Number(barH.toFixed(1))}
+                rx={3}
+                fill={activeColor}
+                style={{ cursor: "pointer" }}
+                onPointerMove={() => fireHover(valX, barY + barH / 2)}
+                onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+              />
+            </g>
+
+            {/* Target marker */}
+            {targetVal !== undefined ? (
+              <line
+                data-glimmer-role="linear-gauge-target"
+                x1={Number(xSc(Math.max(minVal, Math.min(maxVal, targetVal))).toFixed(1))}
+                x2={Number(xSc(Math.max(minVal, Math.min(maxVal, targetVal))).toFixed(1))}
+                y1={Number((trackY - 4).toFixed(1))}
+                y2={Number((trackY + trackH + 4).toFixed(1))}
+                stroke="#e11d48"
+                strokeWidth={2.5}
+              />
+            ) : null}
+
+            {/* Scale ticks */}
+            {showLabels
+              ? ticks.map((t, idx) => {
+                  const tx = xSc(t);
+                  const anchor = idx === 0 ? "start" : idx === ticks.length - 1 ? "end" : "middle";
+                  return (
+                    <g key={`htick-${idx}`}>
+                      <line
+                        x1={Number(tx.toFixed(1))}
+                        x2={Number(tx.toFixed(1))}
+                        y1={Number((trackY + trackH + 2).toFixed(1))}
+                        y2={Number((trackY + trackH + 6).toFixed(1))}
+                        stroke={themeTokens.axisColor}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={Number(tx.toFixed(1))}
+                        y={Number((trackY + trackH + 17).toFixed(1))}
+                        textAnchor={anchor}
+                        fill={themeTokens.mutedForeground}
+                        fontSize={10}
+                        style={{ fontVariantNumeric: "tabular-nums" }}
+                      >
+                        {formatValue(t, fmt)}
+                      </text>
+                    </g>
+                  );
+                })
+              : null}
+          </g>
+        );
+      }}
+    </ChartRoot>
   );
 }

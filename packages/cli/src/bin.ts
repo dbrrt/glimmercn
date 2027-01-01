@@ -51,6 +51,15 @@ function parseArgs(argv: readonly string[]): ParsedFlags {
 
 function printHelp(): void {
   const help = [
+    "                      _   _",
+    "|        *           | | (_)",
+    "|   /\\  /      __ _  | |  _   _ __ ___    _ __ ___     ___   _ __   ___   _ __",
+    "|  /  \\/      / _` | | | | | | '_ ` _ \\  | '_ ` _ \\   / _ \\ | '__| / __| | '_ \\",
+    "| /          | (_| | | | | | | | | | | | | | | | | | |  __/ | |   | (__  | | | |",
+    "+---------    \\__, | |_| |_| |_| |_| |_| |_| |_| |_|  \\___| |_|    \\___| |_| |_|",
+    "               __/ |",
+    "              |___/",
+    "",
     "glimmer — Headless SSR SVG + 2x4 Unicode Braille Chart Previewer & MCP Server",
     "",
     "Usage:",

@@ -705,7 +705,9 @@ export function BaseCartesianChart<TDatum = Record<string, unknown>>(
   const xEnc = effectiveSpec.x;
   const isHorizontalBar =
     (props.layout ?? effectiveSpec.layout) === "horizontal" &&
-    effectiveSpec.series.every((s) => s.mark === "bar");
+    (effectiveSpec.kind === "waterfall" ||
+      effectiveSpec.kind === "boxplot" ||
+      effectiveSpec.series.every((s) => s.mark === "bar"));
 
   // Estimate tick character lengths to feed auto-margin solver
   const xValues = useMemo(
@@ -1211,7 +1213,17 @@ function StandardCartesianRenderer<TDatum>(props: {
                 for (let i = 0; i < effectiveData.length; i++) {
                   const rec = effectiveData[i] as Record<string, unknown> | undefined;
                   if (!rec) continue;
-                  if (Array.isArray(rec.values)) {
+                  const sFieldVal = typeof s.key === "string" ? rec[s.key] : undefined;
+                  if (Array.isArray(sFieldVal)) {
+                    for (const v of sFieldVal) {
+                      if (isFiniteNumber(v)) pushVal(v);
+                    }
+                  } else if (sFieldVal && typeof sFieldVal === "object") {
+                    const obj = sFieldVal as Record<string, unknown>;
+                    for (const k of ["min", "q1", "median", "q3", "max"]) {
+                      if (isFiniteNumber(obj[k])) pushVal(obj[k] as number);
+                    }
+                  } else if (Array.isArray(rec.values)) {
                     for (const v of rec.values) {
                       if (isFiniteNumber(v)) pushVal(v);
                     }
@@ -1253,7 +1265,26 @@ function StandardCartesianRenderer<TDatum>(props: {
         const leftBounds = calcYBounds("left");
         const rightBounds = calcYBounds("right");
 
-        // Horizontal BarChart swaps X (numeric) and Y (categorical band)
+        const resolveBoxStats = (rec: Record<string, unknown>, seriesKey: unknown) => {
+          const keyed = typeof seriesKey === "string" ? rec[seriesKey] : undefined;
+          const samples = Array.isArray(keyed)
+            ? (keyed as number[])
+            : Array.isArray(rec.values)
+              ? (rec.values as number[])
+              : null;
+          const src =
+            keyed && typeof keyed === "object" && !Array.isArray(keyed)
+              ? (keyed as Record<string, unknown>)
+              : rec;
+          const q1 = isFiniteNumber(src.q1) ? src.q1 : samples ? quantile(samples, 0.25) ?? 0 : 0;
+          const med = isFiniteNumber(src.median) ? src.median : samples ? quantile(samples, 0.5) ?? 0 : 0;
+          const q3 = isFiniteNumber(src.q3) ? src.q3 : samples ? quantile(samples, 0.75) ?? 0 : 0;
+          const lo = isFiniteNumber(src.min) ? src.min : samples ? Math.min(...samples) : q1;
+          const hi = isFiniteNumber(src.max) ? src.max : samples ? Math.max(...samples) : q3;
+          return { lo, q1, med, q3, hi };
+        };
+
+        // Horizontal BarChart / Horizontal WaterfallChart / Horizontal BoxPlotChart swaps X (numeric) and Y (categorical band)
         if (isHorizontalBar) {
           const catLabels = rawXList.map((v) => String(v));
           const yBand = scaleBand({
@@ -1281,7 +1312,12 @@ function StandardCartesianRenderer<TDatum>(props: {
           }));
 
           const barSeries = visibleSeries.filter((s) => s.mark === "bar");
-          const barCount = Math.max(1, barSeries.length);
+          const hBarSlotOrder: string[] = [];
+          for (const bs of barSeries) {
+            const slotKey = bs.stackId ? `stack:${bs.stackId}` : `bar:${bs.id}`;
+            if (!hBarSlotOrder.includes(slotKey)) hBarSlotOrder.push(slotKey);
+          }
+          const barSlotCount = Math.max(1, hBarSlotOrder.length);
           const zeroX = xNumScale(Math.max(xNumScale.domain()[0], Math.min(xNumScale.domain()[1], 0)));
 
           return (
@@ -1314,66 +1350,217 @@ function StandardCartesianRenderer<TDatum>(props: {
                 data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
                 transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
               >
-                {barSeries.map((s, sIdx) => {
-                  const subH = Math.max(2, yBand.bandwidth() / barCount - 1);
-                  return (
-                    <g
-                      key={s.id}
-                      data-glimmer-role="series"
-                      data-glimmer-series={s.id}
-                      data-glimmer-mark="bar"
-                    >
-                      {effectiveData.map((row, idx) => {
-                        const cat = catLabels[idx]!;
-                        const val = getNumeric(row, s.key as SeriesEncoding<unknown>["key"], idx);
-                        if (val === null) return null;
-                        const targetX = xNumScale(val);
-                        const rx = Math.min(zeroX, targetX);
-                        const rw = Math.max(1, Math.abs(targetX - zeroX));
-                        const ry = (yBand(cat) ?? 0) + sIdx * (subH + 1);
-                        return (
+                {effectiveSpec.kind === "waterfall" && visibleSeries[0] ? (
+                  <g
+                    data-glimmer-role="series"
+                    data-glimmer-series={visibleSeries[0].id}
+                    data-glimmer-mark="waterfall"
+                  >
+                    {waterfallRanges.map((wr, idx) => {
+                      const cat = catLabels[idx]!;
+                      const cy = yBand.center(cat) ?? 0;
+                      const bh = Math.max(8, yBand.bandwidth() * 0.72);
+                      const px0 = xNumScale(wr.y0);
+                      const px1 = xNumScale(wr.y1);
+                      const left = Math.min(px0, px1);
+                      const w = Math.max(2, Math.abs(px1 - px0));
+                      const fill = wr.delta >= 0 ? "#0d9488" : "#e11d48";
+                      const nextCat = idx < waterfallRanges.length - 1 ? catLabels[idx + 1] : undefined;
+                      const nextCy = nextCat !== undefined ? (yBand.center(nextCat) ?? null) : null;
+
+                      return (
+                        <g key={`hwf-${idx}`}>
                           <rect
-                            key={`${s.id}-${idx}`}
                             data-glimmer-role="datum"
-                            data-glimmer-series={s.id}
+                            data-glimmer-series={visibleSeries[0]!.id}
                             data-glimmer-index={idx}
                             data-glimmer-x={cat}
-                            data-glimmer-y={val}
-                            x={Number(rx.toFixed(2))}
-                            y={Number(ry.toFixed(2))}
-                            width={Number(rw.toFixed(2))}
-                            height={Number(subH.toFixed(2))}
-                            rx={s.radius ?? 3}
-                            fill={s.color}
+                            data-glimmer-y={wr.delta}
+                            x={Number(left.toFixed(2))}
+                            y={Number((cy - bh / 2).toFixed(2))}
+                            width={Number(w.toFixed(2))}
+                            height={Number(bh.toFixed(2))}
+                            rx={3}
+                            fill={fill}
                             onPointerMove={() =>
                               ctx.setInteraction({
                                 mode: "hovering",
                                 activeIndex: idx,
-                                focusedSeriesIndex: sIdx,
+                                focusedSeriesIndex: 0,
                                 activeXLabel: cat,
-                                pointerX: viewport.plotBox.x + targetX,
-                                pointerY: viewport.plotBox.y + ry + subH / 2,
+                                pointerX: viewport.plotBox.x + px1,
+                                pointerY: viewport.plotBox.y + cy,
                                 items: [
                                   {
-                                    seriesId: s.id,
-                                    label: s.label,
-                                    color: s.color,
-                                    value: val,
-                                    formattedValue: formatValue(
-                                      val,
-                                      s.format ?? leftAxisEnc?.format ?? "number"
-                                    )
+                                    seriesId: visibleSeries[0]!.id,
+                                    label: visibleSeries[0]!.label,
+                                    color: fill,
+                                    value: wr.delta,
+                                    formattedValue: formatValue(wr.delta, leftAxisEnc?.format ?? "compact")
                                   }
                                 ]
                               })
                             }
                             onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
                           />
-                        );
-                      })}
-                    </g>
-                  );
-                })}
+                          {nextCy !== null ? (
+                            <line
+                              x1={Number(px1.toFixed(2))}
+                              x2={Number(px1.toFixed(2))}
+                              y1={Number((cy + bh / 2).toFixed(2))}
+                              y2={Number((nextCy - bh / 2).toFixed(2))}
+                              stroke={themeTokens.mutedForeground}
+                              strokeDasharray="3 3"
+                              strokeWidth={1}
+                            />
+                          ) : null}
+                        </g>
+                      );
+                    })}
+                  </g>
+                ) : effectiveSpec.kind === "boxplot" && visibleSeries.length > 0 ? (
+                  visibleSeries.map((s, sIdx) => {
+                    const boxSlotH = yBand.bandwidth() / Math.max(1, visibleSeries.length);
+                    const boxH = Math.max(8, Math.min(32, boxSlotH * 0.72));
+                    return (
+                      <g
+                        key={s.id}
+                        data-glimmer-role="series"
+                        data-glimmer-series={s.id}
+                        data-glimmer-mark="boxplot"
+                      >
+                        {effectiveData.map((row, idx) => {
+                          const cat = catLabels[idx]!;
+                          const rec = row as Record<string, unknown>;
+                          const { lo, q1, med, q3, hi } = resolveBoxStats(rec, s.key);
+                          const cy = (yBand(cat) ?? 0) + sIdx * boxSlotH + boxSlotH / 2;
+                          const col = s.color;
+                          const xLo = xNumScale(lo);
+                          const xHi = xNumScale(hi);
+                          const xQ1 = xNumScale(q1);
+                          const xQ3 = xNumScale(q3);
+                          const xMed = xNumScale(med);
+
+                          return (
+                            <g
+                              key={`hbp-${s.id}-${idx}`}
+                              data-glimmer-role="datum"
+                              data-glimmer-series={s.id}
+                              data-glimmer-index={idx}
+                              data-glimmer-x={cat}
+                              data-glimmer-y={med}
+                              onPointerMove={() =>
+                                ctx.setInteraction({
+                                  mode: "hovering",
+                                  activeIndex: idx,
+                                  focusedSeriesIndex: sIdx,
+                                  activeXLabel: cat,
+                                  pointerX: viewport.plotBox.x + xMed,
+                                  pointerY: viewport.plotBox.y + cy,
+                                  items: [
+                                    {
+                                      seriesId: s.id,
+                                      label: `${s.label} Median`,
+                                      color: col,
+                                      value: med,
+                                      formattedValue: formatValue(med, leftAxisEnc?.format ?? "compact")
+                                    }
+                                  ]
+                                })
+                              }
+                              onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                            >
+                              <line x1={xLo} x2={xHi} y1={cy} y2={cy} stroke={col} strokeWidth={1.5} />
+                              <line x1={xHi} x2={xHi} y1={cy - boxH * 0.3} y2={cy + boxH * 0.3} stroke={col} strokeWidth={1.5} />
+                              <line x1={xLo} x2={xLo} y1={cy - boxH * 0.3} y2={cy + boxH * 0.3} stroke={col} strokeWidth={1.5} />
+                              <rect
+                                x={Math.min(xQ1, xQ3)}
+                                y={cy - boxH / 2}
+                                width={Math.max(2, Math.abs(xQ3 - xQ1))}
+                                height={boxH}
+                                fill={col}
+                                fillOpacity={0.25}
+                                stroke={col}
+                                strokeWidth={1.5}
+                                rx={2}
+                              />
+                              <line x1={xMed} x2={xMed} y1={cy - boxH / 2} y2={cy + boxH / 2} stroke={col} strokeWidth={2.2} />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    );
+                  })
+                ) : (
+                  barSeries.map((s, sIdx) => {
+                    const slotKey = s.stackId ? `stack:${s.stackId}` : `bar:${s.id}`;
+                    const slotIdx = Math.max(0, hBarSlotOrder.indexOf(slotKey));
+                    const subH = Math.max(2, yBand.bandwidth() / barSlotCount - (barSlotCount > 1 ? 1 : 0));
+                    const stackLayer = s.stackId
+                      ? stackGroups.get(s.stackId)?.find((l) => l.key === s.id)
+                      : undefined;
+
+                    return (
+                      <g
+                        key={s.id}
+                        data-glimmer-role="series"
+                        data-glimmer-series={s.id}
+                        data-glimmer-mark="bar"
+                      >
+                        {effectiveData.map((row, idx) => {
+                          const cat = catLabels[idx]!;
+                          const val = getNumeric(row, s.key as SeriesEncoding<unknown>["key"], idx);
+                          if (val === null) return null;
+                          const stPt = stackLayer?.points[idx];
+                          const startX = stPt ? xNumScale(stPt.y0) : zeroX;
+                          const targetX = stPt ? xNumScale(stPt.y1) : xNumScale(val);
+                          const rx = Math.min(startX, targetX);
+                          const rw = Math.max(1, Math.abs(targetX - startX));
+                          const ry = (yBand(cat) ?? 0) + slotIdx * (subH + 1);
+                          return (
+                            <rect
+                              key={`${s.id}-${idx}`}
+                              data-glimmer-role="datum"
+                              data-glimmer-series={s.id}
+                              data-glimmer-index={idx}
+                              data-glimmer-x={cat}
+                              data-glimmer-y={val}
+                              x={Number(rx.toFixed(2))}
+                              y={Number(ry.toFixed(2))}
+                              width={Number(rw.toFixed(2))}
+                              height={Number(subH.toFixed(2))}
+                              rx={s.radius ?? 3}
+                              fill={s.color}
+                              onPointerMove={() =>
+                                ctx.setInteraction({
+                                  mode: "hovering",
+                                  activeIndex: idx,
+                                  focusedSeriesIndex: sIdx,
+                                  activeXLabel: cat,
+                                  pointerX: viewport.plotBox.x + targetX,
+                                  pointerY: viewport.plotBox.y + ry + subH / 2,
+                                  items: [
+                                    {
+                                      seriesId: s.id,
+                                      label: s.label,
+                                      color: s.color,
+                                      value: val,
+                                      formattedValue: formatValue(
+                                        val,
+                                        s.format ?? leftAxisEnc?.format ?? "number"
+                                      )
+                                    }
+                                  ]
+                                })
+                              }
+                              onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                            />
+                          );
+                        })}
+                      </g>
+                    );
+                  })
+                )}
               </g>
             </>
           );
@@ -1751,105 +1938,90 @@ function StandardCartesianRenderer<TDatum>(props: {
               data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${viewport.plotBox.width},${viewport.plotBox.height}`}
               transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
             >
-              {/* BoxPlotChart special quartile mark */}
-              {effectiveSpec.kind === "boxplot" && visibleSeries[0] ? (
-                <g
-                  data-glimmer-role="series"
-                  data-glimmer-series={visibleSeries[0].id}
-                  data-glimmer-mark="boxplot"
-                >
-                  {effectiveData.map((row, idx) => {
-                    const rec = row as Record<string, unknown>;
-                    const cx = resolveXCoord(idx);
-                    const boxW = Math.max(12, Math.min(44, bandWidth * 0.65));
-                    // Support either pre-aggregated { min, q1, median, q3, max } or array of samples
-                    const samples = Array.isArray(rec.values)
-                      ? (rec.values as number[])
-                      : null;
-                    const q1 = isFiniteNumber(rec.q1)
-                      ? rec.q1
-                      : samples
-                        ? quantile(samples, 0.25) ?? 0
-                        : 0;
-                    const med = isFiniteNumber(rec.median)
-                      ? rec.median
-                      : samples
-                        ? quantile(samples, 0.5) ?? 0
-                        : 0;
-                    const q3 = isFiniteNumber(rec.q3)
-                      ? rec.q3
-                      : samples
-                        ? quantile(samples, 0.75) ?? 0
-                        : 0;
-                    const lo = isFiniteNumber(rec.min)
-                      ? rec.min
-                      : samples
-                        ? Math.min(...samples)
-                        : q1;
-                    const hi = isFiniteNumber(rec.max)
-                      ? rec.max
-                      : samples
-                        ? Math.max(...samples)
-                        : q3;
-                    const col = visibleSeries[0]!.color;
+              {/* BoxPlotChart special quartile mark (supports single or grouped multiple series) */}
+              {effectiveSpec.kind === "boxplot" && visibleSeries.length > 0
+                ? visibleSeries.map((s, sIdx) => {
+                    const sCount = Math.max(1, visibleSeries.length);
+                    const groupW = bandWidth * 0.72;
+                    const slotW = groupW / sCount;
+                    const boxW = Math.max(8, Math.min(44, slotW * 0.82));
+                    const col = s.color;
 
                     return (
                       <g
-                        key={`bp-${idx}`}
-                        data-glimmer-role="datum"
-                        data-glimmer-series={visibleSeries[0]!.id}
-                        data-glimmer-index={idx}
-                        data-glimmer-x={String(rawXList[idx])}
-                        data-glimmer-y={med}
+                        key={s.id}
+                        data-glimmer-role="series"
+                        data-glimmer-series={s.id}
+                        data-glimmer-mark="boxplot"
                       >
-                        <line
-                          x1={cx}
-                          x2={cx}
-                          y1={yLeftScale(hi)}
-                          y2={yLeftScale(lo)}
-                          stroke={col}
-                          strokeWidth={1.5}
-                        />
-                        <line
-                          x1={cx - boxW * 0.3}
-                          x2={cx + boxW * 0.3}
-                          y1={yLeftScale(hi)}
-                          y2={yLeftScale(hi)}
-                          stroke={col}
-                          strokeWidth={1.5}
-                        />
-                        <line
-                          x1={cx - boxW * 0.3}
-                          x2={cx + boxW * 0.3}
-                          y1={yLeftScale(lo)}
-                          y2={yLeftScale(lo)}
-                          stroke={col}
-                          strokeWidth={1.5}
-                        />
-                        <rect
-                          x={cx - boxW / 2}
-                          y={yLeftScale(q3)}
-                          width={boxW}
-                          height={Math.max(2, yLeftScale(q1) - yLeftScale(q3))}
-                          fill={col}
-                          fillOpacity={0.25}
-                          stroke={col}
-                          strokeWidth={1.5}
-                          rx={2}
-                        />
-                        <line
-                          x1={cx - boxW / 2}
-                          x2={cx + boxW / 2}
-                          y1={yLeftScale(med)}
-                          y2={yLeftScale(med)}
-                          stroke={col}
-                          strokeWidth={2.2}
-                        />
+                        {effectiveData.map((row, idx) => {
+                          const rec = row as Record<string, unknown>;
+                          const baseCx = resolveXCoord(idx);
+                          const cx =
+                            sCount === 1
+                              ? baseCx
+                              : baseCx - groupW / 2 + sIdx * slotW + slotW / 2;
+                          const { lo, q1, med, q3, hi } = resolveBoxStats(rec, s.key);
+
+                          return (
+                            <g
+                              key={`bp-${s.id}-${idx}`}
+                              data-glimmer-role="datum"
+                              data-glimmer-series={s.id}
+                              data-glimmer-index={idx}
+                              data-glimmer-x={String(rawXList[idx])}
+                              data-glimmer-y={med}
+                            >
+                              <line
+                                x1={cx}
+                                x2={cx}
+                                y1={yLeftScale(hi)}
+                                y2={yLeftScale(lo)}
+                                stroke={col}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={cx - boxW * 0.3}
+                                x2={cx + boxW * 0.3}
+                                y1={yLeftScale(hi)}
+                                y2={yLeftScale(hi)}
+                                stroke={col}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={cx - boxW * 0.3}
+                                x2={cx + boxW * 0.3}
+                                y1={yLeftScale(lo)}
+                                y2={yLeftScale(lo)}
+                                stroke={col}
+                                strokeWidth={1.5}
+                              />
+                              <rect
+                                x={cx - boxW / 2}
+                                y={yLeftScale(q3)}
+                                width={boxW}
+                                height={Math.max(2, yLeftScale(q1) - yLeftScale(q3))}
+                                fill={col}
+                                fillOpacity={0.25}
+                                stroke={col}
+                                strokeWidth={1.5}
+                                rx={2}
+                              />
+                              <line
+                                x1={cx - boxW / 2}
+                                x2={cx + boxW / 2}
+                                y1={yLeftScale(med)}
+                                y2={yLeftScale(med)}
+                                stroke={col}
+                                strokeWidth={2.2}
+                              />
+                            </g>
+                          );
+                        })}
                       </g>
                     );
-                  })}
-                </g>
-              ) : null}
+                  })
+                : null}
 
               {/* WaterfallChart floating cumulative bars */}
               {effectiveSpec.kind === "waterfall" && visibleSeries[0] ? (
@@ -2397,6 +2569,12 @@ export function BarChart<TDatum = Record<string, unknown>>(
   return <BaseCartesianChart {...props} defaultMark="bar" chartKind="cartesian" />;
 }
 
+export function HorizontalBarChart<TDatum = Record<string, unknown>>(
+  props: Omit<CartesianChartProps<TDatum>, "layout">
+): React.ReactElement {
+  return <BaseCartesianChart {...props} layout="horizontal" defaultMark="bar" chartKind="cartesian" />;
+}
+
 export function ScatterChart<TDatum = Record<string, unknown>>(
   props: CartesianChartProps<TDatum>
 ): React.ReactElement {
@@ -2415,6 +2593,12 @@ export function BoxPlotChart<TDatum = Record<string, unknown>>(
   return <BaseCartesianChart {...props} defaultMark="boxplot" chartKind="boxplot" />;
 }
 
+export function HorizontalBoxPlotChart<TDatum = Record<string, unknown>>(
+  props: Omit<CartesianChartProps<TDatum>, "layout">
+): React.ReactElement {
+  return <BaseCartesianChart {...props} layout="horizontal" defaultMark="boxplot" chartKind="boxplot" />;
+}
+
 export function CandlestickChart<TDatum = Record<string, unknown>>(
   props: CartesianChartProps<TDatum>
 ): React.ReactElement {
@@ -2425,6 +2609,12 @@ export function WaterfallChart<TDatum = Record<string, unknown>>(
   props: CartesianChartProps<TDatum>
 ): React.ReactElement {
   return <BaseCartesianChart {...props} defaultMark="waterfall" chartKind="waterfall" />;
+}
+
+export function HorizontalWaterfallChart<TDatum = Record<string, unknown>>(
+  props: Omit<CartesianChartProps<TDatum>, "layout">
+): React.ReactElement {
+  return <BaseCartesianChart {...props} layout="horizontal" defaultMark="waterfall" chartKind="waterfall" />;
 }
 
 export function HeatmapChart<TDatum = Record<string, unknown>>(

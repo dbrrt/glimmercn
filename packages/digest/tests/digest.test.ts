@@ -186,7 +186,49 @@ describe("@glimmercn/digest", () => {
         }
       ]
     });
-    expect(dashDigest.panels[0]?.series[0]?.count).toBe(1);
+    expect( dashDigest.panels[0]?.series[0]?.count).toBe(1);
     expect(dashDigest.panels[0]?.series[0]?.max?.y).toBe(220);
+  });
+
+  it("validates, digests, schemas, and compiles TSX for all AG Charts parity kinds and HLC mark", () => {
+    const schema = getChartSpecJsonSchema();
+    const kindEnum =
+      (schema.properties as Record<string, { enum?: readonly string[] }>).kind?.enum ?? [];
+    for (const k of ["quadrant", "rangeBar", "radialColumn", "coneFunnel", "linearGauge"]) {
+      expect(kindEnum).toContain(k);
+    }
+
+    const fixtureChecks: readonly { id: string; expectedKind: string; expectedTsxTag: string }[] = [
+      { id: "quadrant-vendor-matrix", expectedKind: "quadrant", expectedTsxTag: "<QuadrantChart" },
+      { id: "range-bar-horizontal", expectedKind: "rangeBar", expectedTsxTag: "<RangeBarChart" },
+      { id: "radial-column-grouped", expectedKind: "radialColumn", expectedTsxTag: "<RadialColumnChart" },
+      { id: "cone-funnel-conversion", expectedKind: "coneFunnel", expectedTsxTag: "<ConeFunnelChart" },
+      { id: "linear-gauge-capacity", expectedKind: "linearGauge", expectedTsxTag: "<LinearGaugeChart" }
+    ];
+
+    for (const check of fixtureChecks) {
+      const fixture = getPreviewFixture(check.id);
+      expect(fixture, check.id).toBeDefined();
+      const validation = validateChartSpec(fixture!.spec);
+      expect(validation.valid, `${check.id} valid`).toBe(true);
+      const digest = computeChartDigest(fixture!.spec);
+      expect(digest.kind).toBe(check.expectedKind);
+      expect(digest.status).toBe("ready");
+      const tsx = specToTsx(fixture!.spec);
+      expect(tsx).toContain(check.expectedTsxTag);
+    }
+
+    const hlcSpec = {
+      kind: "stock" as const,
+      title: "HLC Series",
+      data: [
+        { date: "2026-03-01", open: 100, high: 106, low: 98, close: 104 },
+        { date: "2026-03-02", open: 104, high: 109, low: 101, close: 102 }
+      ],
+      series: [{ id: "close", mark: "hlc" as const, key: "close" }]
+    };
+    expect(validateChartSpec(hlcSpec).valid).toBe(true);
+    expect(computeChartDigest(hlcSpec).status).toBe("ready");
+    expect(specToTsx(hlcSpec)).toContain("HlcChart");
   });
 });

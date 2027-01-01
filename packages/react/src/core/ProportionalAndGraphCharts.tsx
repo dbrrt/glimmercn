@@ -1872,3 +1872,393 @@ export function UnitChart<TDatum = Record<string, unknown>>(
     </ChartRoot>
   );
 }
+
+/* ============================================================================
+ * ConeFunnelChart — Smooth Cubic-Bezier Spline-Tapered Cone Funnel
+ * ========================================================================== */
+
+export interface ConeFunnelChartProps<TDatum = Record<string, unknown>> {
+  readonly id?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly data: readonly TDatum[];
+  readonly categoryField?: (keyof TDatum & string) | string;
+  readonly valueField?: (keyof TDatum & string) | string;
+  readonly layout?: "vertical" | "horizontal";
+  readonly format?: ValueFormatPreset;
+  readonly showLabels?: boolean;
+  readonly width?: number;
+  readonly height?: number;
+  readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
+  readonly digest?: boolean | DigestOptions;
+  readonly _specOverride?: ChartSpec<TDatum>;
+}
+
+export function ConeFunnelChart<TDatum = Record<string, unknown>>(
+  props: ConeFunnelChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 640, height: props.height ?? 340 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const rows = (props._specOverride?.data ?? props.data ?? []) as readonly TDatum[];
+  const firstRow = rows[0] as Record<string, unknown> | undefined;
+  const catField =
+    props.categoryField ??
+    props._specOverride?.series[0]?.categoryKey ??
+    props._specOverride?.x?.field ??
+    (firstRow
+      ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ?? "stage"
+      : "stage");
+
+  const valField =
+    props.valueField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : firstRow
+        ? Object.keys(firstRow).find((k) => typeof firstRow[k] === "number") ?? "value"
+        : "value");
+
+  const layout: "vertical" | "horizontal" =
+    props.layout ?? props._specOverride?.layout ?? "vertical";
+  const fmt = props.format ?? props._specOverride?.series[0]?.format ?? "compact";
+  const showLabels = props.showLabels ?? props._specOverride?.showLabels ?? true;
+
+  const spec = useMemo<ChartSpec<TDatum>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "coneFunnel",
+        ...(layout !== "vertical" ? { layout } : {}),
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: rows,
+        x: { field: catField },
+        series: [
+          {
+            id: valField,
+            mark: "coneFunnel",
+            key: valField,
+            categoryKey: catField,
+            label: humanizeKey(valField),
+            format: fmt
+          }
+        ]
+      },
+    [props._specOverride, props.id, layout, props.title, props.description, rows, catField, valField, fmt]
+  );
+
+  const digest = useMemo(
+    () => computeChartDigest(spec, typeof props.digest === "object" ? props.digest : undefined),
+    [spec, props.digest]
+  );
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        userMargin:
+          layout === "horizontal"
+            ? { top: 22, right: 24, bottom: 26, left: 24 }
+            : { top: 16, right: 28, bottom: 18, left: 28 }
+      }),
+    [width, height, layout]
+  );
+
+  const allStages = useMemo(
+    () =>
+      rows.map((row, idx) => {
+        const rec = row as Record<string, unknown>;
+        const raw = rec?.[valField];
+        const val = isFiniteNumber(raw) ? Math.max(0, raw) : 0;
+        return {
+          index: idx,
+          stage: String(rec?.[catField] ?? `Stage ${idx + 1}`),
+          val,
+          color: themeTokens.palette[idx % themeTokens.palette.length] ?? "#2563eb"
+        };
+      }),
+    [rows, catField, valField, themeTokens.palette]
+  );
+
+  const topAllVal = Math.max(1, allStages[0]?.val ?? 1, ...allStages.map((s) => s.val));
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="coneFunnel"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={allStages.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(idx) => {
+        const st = allStages[idx];
+        if (!st) return null;
+        const pct = Math.round((st.val / topAllVal) * 100);
+        return {
+          xLabel: st.stage,
+          px: viewport.width / 2,
+          py: viewport.height / 2,
+          items: [
+            {
+              seriesId: valField,
+              label: `${st.stage} (${pct}%)`,
+              color: st.color,
+              value: st.val,
+              formattedValue: formatValue(st.val, fmt)
+            }
+          ]
+        };
+      }}
+      footerSlot={(ctx) => (
+        <RenderLegendBar
+          items={allStages.map((s) => ({ id: s.stage, label: s.stage, color: s.color }))}
+          hiddenSeries={ctx.hiddenSeries}
+          onToggle={ctx.toggleSeries}
+          onHover={ctx.setHighlightedSeriesId}
+          theme={themeTokens}
+        />
+      )}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const stages = allStages.filter((s) => !ctx.hiddenSeries.has(s.stage));
+        const n = Math.max(1, stages.length);
+        const topVal = Math.max(1, stages[0]?.val ?? 1, ...stages.map((s) => s.val));
+        const plotW = viewport.plotBox.width;
+        const plotH = viewport.plotBox.height;
+
+        if (layout === "horizontal") {
+          const stepX = plotW / n;
+          const cy = plotH * 0.48;
+          const maxSpan = plotH * 0.78;
+          const boundarySpans = stages.map((st) => Math.max(16, (st.val / topVal) * maxSpan));
+          const lastVal = stages[stages.length - 1]?.val ?? 0;
+          boundarySpans.push(Math.max(10, ((lastVal * 0.58) / topVal) * maxSpan));
+
+          return (
+            <g
+              data-glimmer-role="plot-area"
+              data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${plotW},${plotH}`}
+              transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+            >
+              <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="coneFunnel">
+                {stages.map((st, idx) => {
+                  const h0 = boundarySpans[idx] ?? 16;
+                  const h1 = boundarySpans[idx + 1] ?? 10;
+                  const x0 = idx * stepX;
+                  const x1 = (idx + 1) * stepX;
+                  const xm = (x0 + x1) / 2;
+                  const d = [
+                    `M ${x0.toFixed(2)} ${(cy - h0 / 2).toFixed(2)}`,
+                    `C ${xm.toFixed(2)} ${(cy - h0 / 2).toFixed(2)}, ${xm.toFixed(2)} ${(cy - h1 / 2).toFixed(2)}, ${x1.toFixed(2)} ${(cy - h1 / 2).toFixed(2)}`,
+                    `L ${x1.toFixed(2)} ${(cy + h1 / 2).toFixed(2)}`,
+                    `C ${xm.toFixed(2)} ${(cy + h1 / 2).toFixed(2)}, ${xm.toFixed(2)} ${(cy + h0 / 2).toFixed(2)}, ${x0.toFixed(2)} ${(cy + h0 / 2).toFixed(2)}`,
+                    "Z"
+                  ].join(" ");
+                  const pct = Math.round((st.val / topVal) * 100);
+                  const dimmed = ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== st.stage;
+
+                  return (
+                    <g
+                      key={st.stage}
+                      opacity={dimmed ? 0.35 : 1}
+                      style={{ cursor: "pointer" }}
+                      onPointerMove={() =>
+                        ctx.setInteraction({
+                          mode: "hovering",
+                          activeIndex: st.index,
+                          focusedSeriesIndex: 0,
+                          activeXLabel: st.stage,
+                          pointerX: viewport.plotBox.x + xm,
+                          pointerY: viewport.plotBox.y + cy,
+                          items: [
+                            {
+                              seriesId: valField,
+                              label: `${st.stage} (${pct}%)`,
+                              color: st.color,
+                              value: st.val,
+                              formattedValue: formatValue(st.val, fmt)
+                            }
+                          ]
+                        })
+                      }
+                      onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                    >
+                      <path
+                        data-glimmer-role="datum"
+                        data-glimmer-series={valField}
+                        data-glimmer-index={st.index}
+                        data-glimmer-x={st.stage}
+                        data-glimmer-y={st.val}
+                        d={d}
+                        fill={st.color}
+                        fillOpacity={0.9}
+                        stroke={themeTokens.background}
+                        strokeWidth={1.2}
+                      />
+                      {showLabels ? (
+                        <>
+                          <text
+                            x={Number(xm.toFixed(1))}
+                            y={Number((plotH - 6).toFixed(1))}
+                            textAnchor="middle"
+                            fill={themeTokens.mutedForeground}
+                            fontSize={10.5}
+                            pointerEvents="none"
+                          >
+                            {st.stage}
+                          </text>
+                          <text
+                            x={Number(xm.toFixed(1))}
+                            y={Number((cy + 4).toFixed(1))}
+                            textAnchor="middle"
+                            fill={accessibleForeground(st.color)}
+                            fontSize={11}
+                            fontWeight={600}
+                            pointerEvents="none"
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {`${formatValue(st.val, fmt)} (${pct}%)`}
+                          </text>
+                        </>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          );
+        }
+
+        // Vertical spline-tapered cone funnel
+        const stepY = plotH / n;
+        const cx = plotW / 2;
+        const maxSpan = plotW * 0.82;
+        const boundarySpans = stages.map((st) => Math.max(22, (st.val / topVal) * maxSpan));
+        const lastVal = stages[stages.length - 1]?.val ?? 0;
+        boundarySpans.push(Math.max(12, ((lastVal * 0.58) / topVal) * maxSpan));
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${plotW},${plotH}`}
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            <g data-glimmer-role="series" data-glimmer-series={valField} data-glimmer-mark="coneFunnel">
+              {stages.map((st, idx) => {
+                const w0 = boundarySpans[idx] ?? 22;
+                const w1 = boundarySpans[idx + 1] ?? 12;
+                const y0 = idx * stepY;
+                const y1 = (idx + 1) * stepY;
+                const ym = (y0 + y1) / 2;
+                const d = [
+                  `M ${(cx - w0 / 2).toFixed(2)} ${y0.toFixed(2)}`,
+                  `L ${(cx + w0 / 2).toFixed(2)} ${y0.toFixed(2)}`,
+                  `C ${(cx + w0 / 2).toFixed(2)} ${ym.toFixed(2)}, ${(cx + w1 / 2).toFixed(2)} ${ym.toFixed(2)}, ${(cx + w1 / 2).toFixed(2)} ${y1.toFixed(2)}`,
+                  `L ${(cx - w1 / 2).toFixed(2)} ${y1.toFixed(2)}`,
+                  `C ${(cx - w1 / 2).toFixed(2)} ${ym.toFixed(2)}, ${(cx - w0 / 2).toFixed(2)} ${ym.toFixed(2)}, ${(cx - w0 / 2).toFixed(2)} ${y0.toFixed(2)}`,
+                  "Z"
+                ].join(" ");
+                const pct = Math.round((st.val / topVal) * 100);
+                const midW = (w0 + w1) / 2;
+                const placeOutside = midW < 150;
+                const dimmed = ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== st.stage;
+
+                return (
+                  <g
+                    key={st.stage}
+                    opacity={dimmed ? 0.35 : 1}
+                    style={{ cursor: "pointer" }}
+                    onPointerMove={() =>
+                      ctx.setInteraction({
+                        mode: "hovering",
+                        activeIndex: st.index,
+                        focusedSeriesIndex: 0,
+                        activeXLabel: st.stage,
+                        pointerX: viewport.plotBox.x + cx,
+                        pointerY: viewport.plotBox.y + ym,
+                        items: [
+                          {
+                            seriesId: valField,
+                            label: `${st.stage} (${pct}%)`,
+                            color: st.color,
+                            value: st.val,
+                            formattedValue: formatValue(st.val, fmt)
+                          }
+                        ]
+                      })
+                    }
+                    onPointerLeave={() => ctx.setInteraction(IDLE_INTERACTION)}
+                  >
+                    <path
+                      data-glimmer-role="datum"
+                      data-glimmer-series={valField}
+                      data-glimmer-index={st.index}
+                      data-glimmer-x={st.stage}
+                      data-glimmer-y={st.val}
+                      d={d}
+                      fill={st.color}
+                      fillOpacity={0.9}
+                      stroke={themeTokens.background}
+                      strokeWidth={1.2}
+                    />
+                    {showLabels ? (
+                      placeOutside ? (
+                        <g pointerEvents="none">
+                          <line
+                            x1={Number((cx + midW / 2 + 2).toFixed(1))}
+                            y1={Number(ym.toFixed(1))}
+                            x2={Number((cx + midW / 2 + 16).toFixed(1))}
+                            y2={Number(ym.toFixed(1))}
+                            stroke={st.color}
+                            strokeWidth={1.1}
+                          />
+                          <text
+                            x={Number((cx + midW / 2 + 20).toFixed(1))}
+                            y={Number((ym + 4).toFixed(1))}
+                            textAnchor="start"
+                            fill={themeTokens.foreground}
+                            fontSize={11}
+                            fontWeight={500}
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {`${st.stage} · ${formatValue(st.val, fmt)} (${pct}%)`}
+                          </text>
+                        </g>
+                      ) : (
+                        <text
+                          x={Number(cx.toFixed(1))}
+                          y={Number((ym + 4).toFixed(1))}
+                          textAnchor="middle"
+                          fill={accessibleForeground(st.color)}
+                          fontSize={11.5}
+                          fontWeight={600}
+                          pointerEvents="none"
+                          style={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          {`${st.stage} · ${formatValue(st.val, fmt)} (${pct}%)`}
+                        </text>
+                      )
+                    ) : null}
+                  </g>
+                );
+              })}
+            </g>
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}

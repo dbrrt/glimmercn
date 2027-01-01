@@ -26,6 +26,14 @@ import {
 } from "../context/ChartContext.js";
 import { RenderLegendBar, RenderTooltipOverlay } from "../interaction/Overlays.js";
 
+export interface RangeBarSeriesInput {
+  readonly id?: string;
+  readonly label?: string;
+  readonly lowField: string;
+  readonly highField: string;
+  readonly color?: string;
+}
+
 export interface CoreCartesianExtraProps<TDatum = Record<string, unknown>> {
   readonly id?: string;
   readonly title?: string;
@@ -37,6 +45,10 @@ export interface CoreCartesianExtraProps<TDatum = Record<string, unknown>> {
   readonly highField?: string;
   readonly widthField?: string;
   readonly seriesFields?: readonly string[];
+  readonly rangeSeries?: readonly RangeBarSeriesInput[];
+  readonly layout?: "vertical" | "horizontal";
+  readonly showLabels?: boolean;
+  readonly invertedDifference?: boolean;
   readonly width?: number;
   readonly height?: number;
   readonly theme?: "auto" | "light" | "dark" | "high-contrast" | "cvd-safe";
@@ -315,6 +327,8 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
     props._specOverride?.series[0]?.highKey ??
     (typeof props._specOverride?.series[0]?.key === "string" ? props._specOverride.series[0].key : "high");
   const midField = props.yField ?? (rows[0] && "mid" in rows[0] ? "mid" : undefined);
+  const invertedDiff = Boolean(props.invertedDifference ?? props._specOverride?.invertedDifference);
+  const showLabels = Boolean(props.showLabels ?? props._specOverride?.showLabels);
 
   const spec = useMemo<ChartSpec<Record<string, unknown>>>(
     () =>
@@ -322,11 +336,13 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
         ...(props.id ? { id: props.id } : {}),
         kind: "rangeArea",
         ...(props.title ? { title: props.title } : {}),
+        ...(invertedDiff ? { invertedDifference: true } : {}),
+        ...(showLabels ? { showLabels: true } : {}),
         data: rows,
         x: { field: xField },
         series: [{ id: highField, mark: "rangeArea", key: highField, y0Key: lowField, lowKey: lowField, highKey: highField }]
       },
-    [props._specOverride, props.id, props.title, rows, xField, highField, lowField]
+    [props._specOverride, props.id, props.title, invertedDiff, showLabels, rows, xField, highField, lowField]
   );
 
   const digest = useMemo(() => computeChartDigest(spec), [spec]);
@@ -344,8 +360,8 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
   for (const r of rows) {
     const lo = getNumeric(r, lowField);
     const hi = getNumeric(r, highField);
-    if (lo < minV) minV = lo;
-    if (hi > maxV) maxV = hi;
+    minV = Math.min(minV, lo, hi);
+    maxV = Math.max(maxV, lo, hi);
   }
   if (!Number.isFinite(minV) || maxV <= minV) {
     minV = 0;
@@ -355,6 +371,7 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
   const yScale = scaleLinear({ domain: [minV - pad, maxV + pad], range: [viewport.plotBox.height, 0] });
   const xLabels = rows.map((r, i) => String(r[xField] ?? i + 1));
   const color = themeTokens.palette[0] ?? "#2563eb";
+  const invertedColor = "#e11d48";
 
   const pts = rows.map((r, i) => {
     const x = rows.length <= 1 ? viewport.plotBox.width / 2 : (i / Math.max(1, rows.length - 1)) * viewport.plotBox.width;
@@ -364,12 +381,49 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
     return { x, y0: yScale(lo), y1: yScale(hi), yMid: yScale(mid), lo, hi, mid };
   });
 
+  // For invertedDifference mode, split intervals at exact crossing points so hi >= lo vs hi < lo render distinct fills
+  const diffPolygons: { points: string; inverted: boolean }[] = [];
+  if (invertedDiff && pts.length >= 2) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      const dA = a.hi - a.lo;
+      const dB = b.hi - b.lo;
+      if ((dA >= 0 && dB >= 0) || (dA < 0 && dB < 0)) {
+        diffPolygons.push({
+          inverted: dA < 0 || dB < 0,
+          points: `${a.x.toFixed(1)},${a.y1.toFixed(1)} ${b.x.toFixed(1)},${b.y1.toFixed(1)} ${b.x.toFixed(1)},${b.y0.toFixed(1)} ${a.x.toFixed(1)},${a.y0.toFixed(1)}`
+        });
+      } else {
+        const t = Math.abs(dA) / (Math.abs(dA) + Math.abs(dB) || 1);
+        const cx = a.x + (b.x - a.x) * t;
+        const cy = a.y0 + (b.y0 - a.y0) * t;
+        diffPolygons.push({
+          inverted: dA < 0,
+          points: `${a.x.toFixed(1)},${a.y1.toFixed(1)} ${cx.toFixed(1)},${cy.toFixed(1)} ${a.x.toFixed(1)},${a.y0.toFixed(1)}`
+        });
+        diffPolygons.push({
+          inverted: dB < 0,
+          points: `${cx.toFixed(1)},${cy.toFixed(1)} ${b.x.toFixed(1)},${b.y1.toFixed(1)} ${b.x.toFixed(1)},${b.y0.toFixed(1)}`
+        });
+      }
+    }
+  }
+
   const areaD = areaPath(pts, {
     x: (p) => p.x,
     y0: (p) => p.y0,
     y1: (p) => p.y1,
     curve: "monotoneX"
   });
+  const hiD = renderCurveCommands(
+    pts.map((p) => ({ x: p.x, y: p.y1 })),
+    "monotoneX"
+  );
+  const loD = renderCurveCommands(
+    pts.map((p) => ({ x: p.x, y: p.y0 })),
+    "monotoneX"
+  );
   const midD = renderCurveCommands(
     pts.map((p) => ({ x: p.x, y: p.yMid })),
     "monotoneX"
@@ -394,31 +448,74 @@ export function RangeAreaChart<TDatum = Record<string, unknown>>(
       {(ctx) => (
         <g transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}>
           {renderSimpleAxes(viewport.plotBox.width, viewport.plotBox.height, xLabels, yScale, themeTokens)}
-          <path d={areaD} fill={color} fillOpacity={0.26} stroke="none" />
-          <path d={midD} fill="none" stroke={color} strokeWidth={2} />
+          {invertedDiff && diffPolygons.length > 0 ? (
+            <>
+              {diffPolygons.map((poly, pIdx) => (
+                <polygon
+                  key={`ra-diff-${pIdx}`}
+                  data-glimmer-range-diff={poly.inverted ? "inverted" : "positive"}
+                  points={poly.points}
+                  fill={poly.inverted ? invertedColor : "#0d9488"}
+                  fillOpacity={0.28}
+                />
+              ))}
+              <path d={hiD} fill="none" stroke="#0d9488" strokeWidth={2} />
+              <path d={loD} fill="none" stroke={invertedColor} strokeWidth={1.8} strokeDasharray="4 3" />
+            </>
+          ) : (
+            <>
+              <path d={areaD} fill={color} fillOpacity={0.26} stroke="none" />
+              <path d={midD} fill="none" stroke={color} strokeWidth={2} />
+            </>
+          )}
           {pts.map((p, idx) => (
-            <circle
-              key={`ra-${idx}`}
-              data-glimmer-role="datum"
-              cx={p.x}
-              cy={p.yMid}
-              r={4}
-              fill={color}
-              onPointerMove={() =>
-                ctx.setInteraction({
-                  mode: "hovering",
-                  activeIndex: idx,
-                  focusedSeriesIndex: 0,
-                  activeXLabel: xLabels[idx] ?? "",
-                  pointerX: viewport.plotBox.x + p.x,
-                  pointerY: viewport.plotBox.y + p.yMid,
-                  items: [
-                    { seriesId: "high", label: humanizeKey(highField), color, value: p.hi, formattedValue: formatValue(p.hi, "compact") },
-                    { seriesId: "low", label: humanizeKey(lowField), color, value: p.lo, formattedValue: formatValue(p.lo, "compact") }
-                  ]
-                })
-              }
-            />
+            <g key={`ra-${idx}`}>
+              <circle
+                data-glimmer-role="datum"
+                cx={p.x}
+                cy={invertedDiff ? p.y1 : p.yMid}
+                r={4}
+                fill={invertedDiff ? (p.hi >= p.lo ? "#0d9488" : invertedColor) : color}
+                onPointerMove={() =>
+                  ctx.setInteraction({
+                    mode: "hovering",
+                    activeIndex: idx,
+                    focusedSeriesIndex: 0,
+                    activeXLabel: xLabels[idx] ?? "",
+                    pointerX: viewport.plotBox.x + p.x,
+                    pointerY: viewport.plotBox.y + p.yMid,
+                    items: [
+                      { seriesId: "high", label: humanizeKey(highField), color, value: p.hi, formattedValue: formatValue(p.hi, "compact") },
+                      { seriesId: "low", label: humanizeKey(lowField), color: invertedDiff ? invertedColor : color, value: p.lo, formattedValue: formatValue(p.lo, "compact") }
+                    ]
+                  })
+                }
+              />
+              {showLabels ? (
+                <>
+                  <text
+                    x={Number(p.x.toFixed(1))}
+                    y={Number((Math.min(p.y0, p.y1) - 6).toFixed(1))}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fill={themeTokens.foreground}
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {formatValue(Math.max(p.lo, p.hi), "compact")}
+                  </text>
+                  <text
+                    x={Number(p.x.toFixed(1))}
+                    y={Number((Math.max(p.y0, p.y1) + 12).toFixed(1))}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fill={themeTokens.mutedForeground}
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {formatValue(Math.min(p.lo, p.hi), "compact")}
+                  </text>
+                </>
+              ) : null}
+            </g>
           ))}
         </g>
       )}
@@ -1707,4 +1804,435 @@ export function Bar3DChart<TDatum = Record<string, unknown>>(
 
 export function createHighchartsCartesianAlias(kind: ChartKind) {
   return kind;
+}
+
+/**
+ * AG Charts RangeBarChart parity: vertical or horizontal min–max interval bars
+ * supporting single or multiple grouped range series and optional min/max endpoint labels.
+ */
+export type RangeBarChartProps<TDatum = Record<string, unknown>> = CoreCartesianExtraProps<TDatum>;
+
+export function RangeBarChart<TDatum = Record<string, unknown>>(
+  props: RangeBarChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 340 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+  const rows = (props._specOverride?.data ?? props.data) as readonly Record<string, unknown>[];
+  const xField = props.xField ?? props._specOverride?.x?.field ?? inferXField(rows);
+  const layout = props.layout ?? props._specOverride?.layout ?? "vertical";
+  const isHorizontal = layout === "horizontal";
+  const showLabels = Boolean(props.showLabels ?? props._specOverride?.showLabels);
+
+  const resolvedRangeSeries = useMemo<readonly RangeBarSeriesInput[]>(() => {
+    if (props.rangeSeries && props.rangeSeries.length > 0) {
+      return props.rangeSeries;
+    }
+    if (props._specOverride?.series && props._specOverride.series.length > 0) {
+      return props._specOverride.series.map((s, idx) => {
+        const hi = s.highKey ?? (typeof s.key === "string" ? s.key : "high");
+        const lo = s.lowKey ?? s.y0Key ?? "low";
+        return {
+          id: s.id ?? `${lo}-${hi}-${idx}`,
+          ...(s.label ? { label: s.label } : {}),
+          lowField: lo,
+          highField: hi,
+          ...(s.color ? { color: s.color } : {})
+        };
+      });
+    }
+    const nums = inferNumericFields(rows, xField);
+    const lo = props.lowField ?? nums[0] ?? "low";
+    const hi = props.highField ?? nums[1] ?? nums[0] ?? "high";
+    return [{ id: `${lo}-${hi}`, lowField: lo, highField: hi }];
+  }, [props.rangeSeries, props._specOverride?.series, props.lowField, props.highField, rows, xField]);
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "rangeBar",
+        layout,
+        ...(showLabels ? { showLabels: true } : {}),
+        ...(props.title ? { title: props.title } : {}),
+        ...(props.description ? { description: props.description } : {}),
+        data: rows,
+        x: { field: xField },
+        series: resolvedRangeSeries.map((rs, idx) => ({
+          id: rs.id ?? `${rs.lowField}-${rs.highField}-${idx}`,
+          mark: "rangeBar" as const,
+          key: rs.highField,
+          y0Key: rs.lowField,
+          lowKey: rs.lowField,
+          highKey: rs.highField,
+          ...(rs.label ? { label: rs.label } : {}),
+          ...(rs.color ? { color: rs.color } : {})
+        }))
+      },
+    [props._specOverride, props.id, props.title, props.description, layout, showLabels, rows, xField, resolvedRangeSeries]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(
+    () => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"),
+    [props.theme, spec.theme]
+  );
+
+  const xLabels = useMemo(() => rows.map((r, i) => String(r[xField] ?? i + 1)), [rows, xField]);
+  const maxCatChars = useMemo(
+    () => xLabels.reduce((m, s) => Math.max(m, s.length), 4),
+    [xLabels]
+  );
+
+  const viewport = useMemo(
+    () =>
+      solveAutoMargins({
+        width,
+        height,
+        hasLeftAxis: true,
+        hasBottomAxis: true,
+        maxLeftTickChars: isHorizontal ? Math.min(16, maxCatChars) : 7
+      }),
+    [width, height, isHorizontal, maxCatChars]
+  );
+
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const r of rows) {
+    for (const rs of resolvedRangeSeries) {
+      const lo = getNumeric(r, rs.lowField);
+      const hi = getNumeric(r, rs.highField);
+      minV = Math.min(minV, lo, hi);
+      maxV = Math.max(maxV, lo, hi);
+    }
+  }
+  if (!Number.isFinite(minV) || maxV <= minV) {
+    minV = 0;
+    maxV = 100;
+  }
+  const pad = (maxV - minV) * (showLabels ? 0.16 : 0.1) || 1;
+  const plotW = viewport.plotBox.width;
+  const plotH = viewport.plotBox.height;
+
+  const valScale = scaleLinear({
+    domain: [minV - pad, maxV + pad],
+    range: isHorizontal ? [0, plotW] : [plotH, 0],
+    nice: true
+  });
+  const valTicks = niceTicks(valScale.domain()[0], valScale.domain()[1], 5);
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="rangeBar"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(spec.description ? { description: spec.description } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={rows.length}
+      seriesCount={resolvedRangeSeries.length}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(idx) => {
+        const r = rows[idx];
+        if (!r) return null;
+        return {
+          xLabel: xLabels[idx] ?? String(idx + 1),
+          px: viewport.plotBox.x + plotW / 2,
+          py: viewport.plotBox.y + plotH / 2,
+          items: resolvedRangeSeries.map((rs, sIdx) => {
+            const lo = getNumeric(r, rs.lowField);
+            const hi = getNumeric(r, rs.highField);
+            const col = rs.color ?? themeTokens.palette[sIdx % themeTokens.palette.length] ?? "#2563eb";
+            const id = rs.id ?? `${rs.lowField}-${rs.highField}-${sIdx}`;
+            return {
+              seriesId: id,
+              label: rs.label ?? `${humanizeKey(rs.lowField)}–${humanizeKey(rs.highField)}`,
+              color: col,
+              value: `${lo} – ${hi}`,
+              formattedValue: `${formatValue(lo, "compact")} – ${formatValue(hi, "compact")}`
+            };
+          })
+        };
+      }}
+      footerSlot={
+        resolvedRangeSeries.length > 1
+          ? (ctx) => (
+              <RenderLegendBar
+                items={resolvedRangeSeries.map((rs, sIdx) => {
+                  const id = rs.id ?? `${rs.lowField}-${rs.highField}-${sIdx}`;
+                  return {
+                    id,
+                    label: rs.label ?? `${humanizeKey(rs.lowField)}–${humanizeKey(rs.highField)}`,
+                    color: rs.color ?? themeTokens.palette[sIdx % themeTokens.palette.length] ?? "#2563eb"
+                  };
+                })}
+                hiddenSeries={ctx.hiddenSeries}
+                onToggle={ctx.toggleSeries}
+                onHover={ctx.setHighlightedSeriesId}
+                theme={themeTokens}
+              />
+            )
+          : undefined
+      }
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => {
+        const visibleSeries = resolvedRangeSeries.filter((rs, sIdx) => {
+          const id = rs.id ?? `${rs.lowField}-${rs.highField}-${sIdx}`;
+          return !ctx.hiddenSeries.has(id);
+        });
+        const sCount = Math.max(1, visibleSeries.length);
+        const n = Math.max(1, rows.length);
+
+        return (
+          <g
+            data-glimmer-role="plot-area"
+            data-glimmer-bbox={`${viewport.plotBox.x},${viewport.plotBox.y},${plotW},${plotH}`}
+            transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          >
+            {isHorizontal ? (
+              <>
+                <g data-glimmer-role="grid">
+                  {valTicks.map((t) => {
+                    const px = valScale(t);
+                    return (
+                      <g key={`hrb-g-${t}`}>
+                        <line
+                          x1={px}
+                          y1={0}
+                          x2={px}
+                          y2={plotH}
+                          stroke={themeTokens.gridColor}
+                          strokeDasharray="3 3"
+                        />
+                        <text
+                          x={px}
+                          y={plotH + 16}
+                          textAnchor="middle"
+                          fontSize={10.5}
+                          fill={themeTokens.mutedForeground}
+                          style={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          {formatValue(t, "compact")}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+                <line x1={0} y1={0} x2={0} y2={plotH} stroke={themeTokens.axisColor} />
+                <line x1={0} y1={plotH} x2={plotW} y2={plotH} stroke={themeTokens.axisColor} />
+                {xLabels.map((lbl, i) => {
+                  const slotH = plotH / n;
+                  return (
+                    <text
+                      key={`hrb-cat-${i}`}
+                      x={-8}
+                      y={i * slotH + slotH / 2 + 4}
+                      textAnchor="end"
+                      fontSize={11}
+                      fill={themeTokens.mutedForeground}
+                    >
+                      {lbl}
+                    </text>
+                  );
+                })}
+              </>
+            ) : (
+              renderSimpleAxes(plotW, plotH, xLabels, valScale, themeTokens)
+            )}
+
+            {visibleSeries.map((rs, vIdx) => {
+              const origIdx = resolvedRangeSeries.indexOf(rs);
+              const sId = rs.id ?? `${rs.lowField}-${rs.highField}-${origIdx}`;
+              const color =
+                rs.color ??
+                themeTokens.palette[origIdx % themeTokens.palette.length] ??
+                "#2563eb";
+              const dimmed =
+                ctx.highlightedSeriesId !== null && ctx.highlightedSeriesId !== sId;
+
+              return (
+                <g
+                  key={sId}
+                  data-glimmer-role="series"
+                  data-glimmer-series={sId}
+                  data-glimmer-mark="rangeBar"
+                  opacity={dimmed ? 0.25 : 1}
+                >
+                  {rows.map((r, idx) => {
+                    const loRaw = getNumeric(r, rs.lowField);
+                    const hiRaw = getNumeric(r, rs.highField);
+                    const lo = Math.min(loRaw, hiRaw);
+                    const hi = Math.max(loRaw, hiRaw);
+
+                    if (isHorizontal) {
+                      const slotH = plotH / n;
+                      const groupH = slotH * 0.68;
+                      const singleH = Math.max(4, Math.min(28, groupH / sCount - (sCount > 1 ? 2 : 0)));
+                      const yStart =
+                        idx * slotH +
+                        (slotH - (singleH * sCount + Math.max(0, sCount - 1) * 2)) / 2 +
+                        vIdx * (singleH + 2);
+                      const xLeft = valScale(lo);
+                      const xRight = valScale(hi);
+                      const bw = Math.max(3, xRight - xLeft);
+
+                      return (
+                        <g key={`${sId}-${idx}`}>
+                          <rect
+                            data-glimmer-role="datum"
+                            data-glimmer-series={sId}
+                            data-glimmer-index={idx}
+                            data-glimmer-x={xLabels[idx]}
+                            data-glimmer-y={hi}
+                            x={Number(xLeft.toFixed(2))}
+                            y={Number(yStart.toFixed(2))}
+                            width={Number(bw.toFixed(2))}
+                            height={Number(singleH.toFixed(2))}
+                            rx={4}
+                            fill={color}
+                            fillOpacity={0.86}
+                            style={{ cursor: "pointer" }}
+                            onPointerMove={() =>
+                              ctx.setInteraction({
+                                mode: "hovering",
+                                activeIndex: idx,
+                                focusedSeriesIndex: origIdx,
+                                activeXLabel: xLabels[idx] ?? "",
+                                pointerX: viewport.plotBox.x + xLeft + bw / 2,
+                                pointerY: viewport.plotBox.y + yStart + singleH / 2,
+                                items: [
+                                  {
+                                    seriesId: sId,
+                                    label: rs.label ?? `${humanizeKey(rs.lowField)}–${humanizeKey(rs.highField)}`,
+                                    color,
+                                    value: `${lo} – ${hi}`,
+                                    formattedValue: `${formatValue(lo, "compact")} – ${formatValue(hi, "compact")}`
+                                  }
+                                ]
+                              })
+                            }
+                          />
+                          {showLabels ? (
+                            <>
+                              <text
+                                x={Number((xLeft - 4).toFixed(1))}
+                                y={Number((yStart + singleH / 2 + 3.5).toFixed(1))}
+                                textAnchor="end"
+                                fontSize={9.5}
+                                fill={themeTokens.mutedForeground}
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {formatValue(lo, "compact")}
+                              </text>
+                              <text
+                                x={Number((xRight + 4).toFixed(1))}
+                                y={Number((yStart + singleH / 2 + 3.5).toFixed(1))}
+                                textAnchor="start"
+                                fontSize={9.5}
+                                fontWeight={600}
+                                fill={themeTokens.foreground}
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
+                                {formatValue(hi, "compact")}
+                              </text>
+                            </>
+                          ) : null}
+                        </g>
+                      );
+                    }
+
+                    const slotW = plotW / n;
+                    const groupW = slotW * 0.68;
+                    const singleW = Math.max(5, Math.min(38, groupW / sCount - (sCount > 1 ? 2 : 0)));
+                    const xStart =
+                      idx * slotW +
+                      (slotW - (singleW * sCount + Math.max(0, sCount - 1) * 2)) / 2 +
+                      vIdx * (singleW + 2);
+                    const yTop = valScale(hi);
+                    const yBot = valScale(lo);
+                    const bh = Math.max(3, yBot - yTop);
+
+                    return (
+                      <g key={`${sId}-${idx}`}>
+                        <rect
+                          data-glimmer-role="datum"
+                          data-glimmer-series={sId}
+                          data-glimmer-index={idx}
+                          data-glimmer-x={xLabels[idx]}
+                          data-glimmer-y={hi}
+                          x={Number(xStart.toFixed(2))}
+                          y={Number(yTop.toFixed(2))}
+                          width={Number(singleW.toFixed(2))}
+                          height={Number(bh.toFixed(2))}
+                          rx={4}
+                          fill={color}
+                          fillOpacity={0.86}
+                          style={{ cursor: "pointer" }}
+                          onPointerMove={() =>
+                            ctx.setInteraction({
+                              mode: "hovering",
+                              activeIndex: idx,
+                              focusedSeriesIndex: origIdx,
+                              activeXLabel: xLabels[idx] ?? "",
+                              pointerX: viewport.plotBox.x + xStart + singleW / 2,
+                              pointerY: viewport.plotBox.y + yTop,
+                              items: [
+                                {
+                                  seriesId: sId,
+                                  label: rs.label ?? `${humanizeKey(rs.lowField)}–${humanizeKey(rs.highField)}`,
+                                  color,
+                                  value: `${lo} – ${hi}`,
+                                  formattedValue: `${formatValue(lo, "compact")} – ${formatValue(hi, "compact")}`
+                                }
+                              ]
+                            })
+                          }
+                        />
+                        {showLabels ? (
+                          <>
+                            <text
+                              x={Number((xStart + singleW / 2).toFixed(1))}
+                              y={Number((yTop - 5).toFixed(1))}
+                              textAnchor="middle"
+                              fontSize={9.5}
+                              fontWeight={600}
+                              fill={themeTokens.foreground}
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
+                              {formatValue(hi, "compact")}
+                            </text>
+                            <text
+                              x={Number((xStart + singleW / 2).toFixed(1))}
+                              y={Number((yBot + 11).toFixed(1))}
+                              textAnchor="middle"
+                              fontSize={9.5}
+                              fill={themeTokens.mutedForeground}
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
+                              {formatValue(lo, "compact")}
+                            </text>
+                          </>
+                        ) : null}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+          </g>
+        );
+      }}
+    </ChartRoot>
+  );
+}
+
+export function HorizontalRangeBarChart<TDatum = Record<string, unknown>>(
+  props: Omit<RangeBarChartProps<TDatum>, "layout">
+): React.ReactElement {
+  return <RangeBarChart {...props} layout="horizontal" />;
 }

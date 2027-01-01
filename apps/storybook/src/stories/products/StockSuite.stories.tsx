@@ -36,6 +36,11 @@ const meta: Meta<typeof StockChart> = {
     width: 780,
     height: 440,
     indicators: ["sma", "bollinger", "rsi"],
+    priceFormat: "currency",
+    priceLines: [
+      { value: 130, label: "Support $130", color: "#10b981" },
+      { value: 165, label: "Target $165", color: "#f59e0b" }
+    ],
     stockFlags: [
       { date: "2026-01-10", title: "E", text: "Q4 Earnings Beat" },
       { date: "2026-01-22", title: "P", text: "Product Launch" }
@@ -45,6 +50,10 @@ const meta: Meta<typeof StockChart> = {
     theme: {
       control: "select",
       options: ["light", "dark", "high-contrast", "cvd-safe"]
+    },
+    scaleType: {
+      control: "select",
+      options: ["linear", "log"]
     }
   }
 };
@@ -143,5 +152,41 @@ export const MultiSymbolCompareAndDataGrouping: Story = {
         theme={args.theme}
       />
     </div>
+  )
+};
+
+export const PriceLinesLogScaleAndCustomIndicators: Story = {
+  render: (args) => (
+    <StockChart
+      title="Log Scale, Currency Format, Custom Indicator Periods & Price Lines"
+      data={STOCK_DATA}
+      width={args.width}
+      height={460}
+      scaleType="log"
+      priceFormat="currency"
+      showVolume
+      indicators={["sma", "ema", "rsi", "macd"]}
+      indicatorOptions={{
+        smaPeriod: 20,
+        emaPeriod: 9,
+        rsiPeriod: 10,
+        macdFast: 8,
+        macdSlow: 17,
+        macdSignal: 9
+      }}
+      priceLines={[
+        { value: 125, label: "Entry $125", color: "#2563eb" },
+        { value: 170, label: "Resistance $170", color: "#ef4444", strokeDasharray: "6 3" }
+      ]}
+      stockFlags={[
+        { date: "2026-01-10", title: "E", text: "Q4 Earnings Beat" },
+        { date: "2026-01-22", title: "P", text: "Product Launch" }
+      ]}
+      onFlagClick={(flag) => {
+        // Storybook action hook
+        void flag;
+      }}
+      theme={args.theme}
+    />
   )
 };

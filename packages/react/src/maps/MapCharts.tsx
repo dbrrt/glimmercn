@@ -1079,3 +1079,21 @@ export function MapChart<TDatum = Record<string, unknown>>(
 }
 
 export const GeoChart = MapChart;
+
+export function MapShapeChart<TDatum = Record<string, unknown>>(
+  props: MapChartProps<TDatum>
+): React.ReactElement {
+  return <MapChart {...props} mode={props.mode ?? "choropleth"} />;
+}
+
+export function MapLineChart<TDatum = Record<string, unknown>>(
+  props: MapChartProps<TDatum>
+): React.ReactElement {
+  return <MapChart {...props} mode={props.mode ?? "mapline"} />;
+}
+
+export function MapMarkerChart<TDatum = Record<string, unknown>>(
+  props: MapChartProps<TDatum>
+): React.ReactElement {
+  return <MapChart {...props} mode={props.mode ?? "mappoint"} />;
+}

@@ -79,7 +79,12 @@ export type ChartKind =
   | "icicle"
   | "waffle"
   | "unit"
-  | "polarArea";
+  | "polarArea"
+  | "quadrant"
+  | "rangeBar"
+  | "radialColumn"
+  | "coneFunnel"
+  | "linearGauge";
 
 export type MarkType =
   | "line"
@@ -135,6 +140,7 @@ export type MarkType =
   | "bar3d"
   | "pie3d"
   | "ohlc"
+  | "hlc"
   | "hollowCandlestick"
   | "heikinAshi"
   | "kagi"
@@ -155,7 +161,12 @@ export type MarkType =
   | "icicle"
   | "waffle"
   | "unit"
-  | "polarArea";
+  | "polarArea"
+  | "quadrant"
+  | "rangeBar"
+  | "radialColumn"
+  | "coneFunnel"
+  | "linearGauge";
 
 export type ScaleKind =
   | "linear"
@@ -307,6 +318,19 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly comparePercent?: boolean;
   readonly icicleMode?: "icicle" | "flame";
   readonly unitVariant?: "pictogram" | "parliament";
+  readonly quadrantLabels?: {
+    readonly topRight?: string;
+    readonly topLeft?: string;
+    readonly bottomLeft?: string;
+    readonly bottomRight?: string;
+  };
+  readonly xThreshold?: number;
+  readonly yThreshold?: number;
+  readonly reversed?: boolean;
+  readonly radarVariant?: "area" | "line";
+  readonly innerRadiusRatio?: number;
+  readonly invertedDifference?: boolean;
+  readonly showLabels?: boolean;
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -643,7 +667,12 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "icicle",
     "waffle",
     "unit",
-    "polarArea"
+    "polarArea",
+    "quadrant",
+    "rangeBar",
+    "radialColumn",
+    "coneFunnel",
+    "linearGauge"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -681,7 +710,8 @@ export function validateChartSpec<T = Record<string, unknown>>(
     dataRows.length === 1 &&
     !hasStructuredPayload &&
     spec.kind !== "bullet" &&
-    spec.kind !== "gauge"
+    spec.kind !== "gauge" &&
+    spec.kind !== "linearGauge"
   ) {
     diagnostics.push({
       code: "GLIMMER_SINGLE_DATUM",
@@ -1069,7 +1099,7 @@ export function computeChartDigest<T = Record<string, unknown>>(
     status = "degraded";
   } else if (effectiveRows.length === 0) {
     status = "empty";
-  } else if (effectiveRows.length === 1 && spec.kind !== "bullet" && spec.kind !== "gauge") {
+  } else if (effectiveRows.length === 1 && spec.kind !== "bullet" && spec.kind !== "gauge" && spec.kind !== "linearGauge") {
     status = "single-datum";
   }
 
@@ -1347,7 +1377,12 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "icicle",
           "waffle",
           "unit",
-          "polarArea"
+          "polarArea",
+          "quadrant",
+          "rangeBar",
+          "radialColumn",
+          "coneFunnel",
+          "linearGauge"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1599,6 +1634,40 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
     return `<PolarAreaChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
   }
+  if (spec.kind === "quadrant") {
+    const xField = spec.x?.field ?? "x";
+    const s0 = spec.series[0];
+    const yField = typeof s0?.key === "string" ? s0.key : "y";
+    const sizeAttr = s0?.sizeKey ? ` sizeField=${JSON.stringify(s0.sizeKey)}` : "";
+    const catAttr = s0?.categoryKey ? ` categoryField=${JSON.stringify(s0.categoryKey)}` : "";
+    return `<QuadrantChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)}${sizeAttr}${catAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "rangeBar") {
+    const xField = spec.x?.field ?? "category";
+    const s0 = spec.series[0];
+    const lowField = s0?.lowKey ?? s0?.y0Key ?? "low";
+    const highField = s0?.highKey ?? (typeof s0?.key === "string" ? s0.key : "high");
+    const layoutAttr = spec.layout ? ` layout=${JSON.stringify(spec.layout)}` : "";
+    return `<RangeBarChart data={data} xField=${JSON.stringify(xField)} lowField=${JSON.stringify(lowField)} highField=${JSON.stringify(highField)}${layoutAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "radialColumn") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const revAttr = spec.reversed ? ` reversed` : "";
+    return `<RadialColumnChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${revAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "coneFunnel") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "stage";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const layoutAttr = spec.layout ? ` layout=${JSON.stringify(spec.layout)}` : "";
+    return `<ConeFunnelChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${layoutAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "linearGauge") {
+    const k = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const tgt = spec.target !== undefined ? ` target={${spec.target}}` : "";
+    const layoutAttr = spec.layout ? ` layout=${JSON.stringify(spec.layout)}` : "";
+    return `<LinearGaugeChart data={data} valueField=${JSON.stringify(k)}${tgt}${layoutAttr}${titleProp}${heightProp} />`;
+  }
   if (spec.kind === "bar3d") {
     return `<Bar3DChart data={data}${titleProp}${heightProp} />`;
   }
@@ -1623,7 +1692,16 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
     }));
     const compareSeriesProp =
       extraCompare.length > 0 ? ` compareSeries={${JSON.stringify(extraCompare)}}` : "";
-    return `<StockChart data={data}${titleProp}${indProp}${volProp}${groupProp}${compareProp}${compareSeriesProp} height={${spec.height ?? 420}} />`;
+    const stockMark = spec.series[0]?.mark;
+    const stockTag =
+      stockMark === "hlc"
+        ? "HlcChart"
+        : stockMark === "hollowCandlestick"
+          ? "HollowCandlestickChart"
+          : stockMark === "ohlc"
+            ? "OhlcChart"
+            : "StockChart";
+    return `<${stockTag} data={data}${titleProp}${indProp}${volProp}${groupProp}${compareProp}${compareSeriesProp} height={${spec.height ?? 420}} />`;
   }
   if (spec.kind === "map") {
     const modeMark = spec.series[0]?.mark;

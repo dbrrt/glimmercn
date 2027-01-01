@@ -1087,6 +1087,130 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "quadrant-vendor-matrix",
+    wave: "AG Charts Parity",
+    category: "Statistical & Financial",
+    title: "AI Platform Quadrant Matrix",
+    summary: "Four-quadrant scatter/bubble chart with X/Y threshold split lines and strategic quadrant labels.",
+    spec: {
+      id: "quadrant-vendor-matrix",
+      kind: "quadrant",
+      title: "AI Platform Strategic Quadrant",
+      xThreshold: 50,
+      yThreshold: 50,
+      quadrantLabels: {
+        topRight: "Leaders",
+        topLeft: "Challengers",
+        bottomRight: "Visionaries",
+        bottomLeft: "Niche Players"
+      },
+      data: [
+        { vendor: "AetherAI", vision: 82, execution: 88, arr: 140, tier: "Enterprise" },
+        { vendor: "NovaStack", vision: 74, execution: 64, arr: 92, tier: "Enterprise" },
+        { vendor: "CoreScale", vision: 38, execution: 78, arr: 110, tier: "Cloud" },
+        { vendor: "PulseML", vision: 79, execution: 36, arr: 44, tier: "Startup" },
+        { vendor: "EdgeLite", vision: 31, execution: 29, arr: 25, tier: "Startup" }
+      ],
+      x: { field: "vision", label: "Completeness of Vision" },
+      y: { field: "execution", label: "Ability to Execute" },
+      series: [
+        {
+          id: "execution",
+          mark: "quadrant",
+          key: "execution",
+          sizeKey: "arr",
+          categoryKey: "tier",
+          label: "Ability to Execute"
+        }
+      ]
+    }
+  },
+  {
+    id: "range-bar-horizontal",
+    wave: "AG Charts Parity",
+    category: "Cartesian",
+    title: "Horizontal Service Latency Range Bar",
+    summary: "Horizontal RangeBarChart comparing P10–P95 latency intervals across microservices.",
+    spec: {
+      id: "range-bar-horizontal",
+      kind: "rangeBar",
+      layout: "horizontal",
+      title: "Service Latency Interval (P10–P95 ms)",
+      data: [
+        { service: "Auth Gateway", p10: 8, p95: 34 },
+        { service: "Vector Search", p10: 18, p95: 76 },
+        { service: "LLM Router", p10: 42, p95: 148 },
+        { service: "Billing Sync", p10: 14, p95: 58 }
+      ],
+      x: { field: "service" },
+      series: [{ id: "p95", mark: "rangeBar", key: "p95", lowKey: "p10", highKey: "p95", label: "P10–P95" }]
+    }
+  },
+  {
+    id: "radial-column-grouped",
+    wave: "AG Charts Parity",
+    category: "Radial & Proportional",
+    title: "Quarterly Regional Radial Column Chart",
+    summary: "Grouped discrete angular columns radiating from an inner circle across categories.",
+    spec: {
+      id: "radial-column-grouped",
+      kind: "radialColumn",
+      title: "Regional Capacity Index",
+      data: [
+        { region: "US-East", fy25: 72, fy26: 91 },
+        { region: "US-West", fy25: 64, fy26: 84 },
+        { region: "EU-Central", fy25: 58, fy26: 79 },
+        { region: "AP-Tokyo", fy25: 49, fy26: 73 },
+        { region: "AP-Sydney", fy25: 41, fy26: 62 }
+      ],
+      x: { field: "region" },
+      series: [
+        { id: "fy25", mark: "radialColumn", key: "fy25", categoryKey: "region", label: "FY25" },
+        { id: "fy26", mark: "radialColumn", key: "fy26", categoryKey: "region", label: "FY26" }
+      ]
+    }
+  },
+  {
+    id: "cone-funnel-conversion",
+    wave: "AG Charts Parity",
+    category: "Radial & Proportional",
+    title: "Smooth Cone Funnel Conversion Pipeline",
+    summary: "Continuous spline-tapered cone funnel across acquisition and enterprise close stages.",
+    spec: {
+      id: "cone-funnel-conversion",
+      kind: "coneFunnel",
+      title: "Self-Serve to Enterprise Cone Funnel",
+      data: [
+        { stage: "Landing Visits", users: 48_000 },
+        { stage: "Workspace Created", users: 19_200 },
+        { stage: "First Chart Deployed", users: 9_600 },
+        { stage: "Team Upgrade", users: 3_400 },
+        { stage: "Enterprise Annual", users: 1_150 }
+      ],
+      x: { field: "stage" },
+      series: [{ id: "users", mark: "coneFunnel", key: "users", categoryKey: "stage", label: "Users" }]
+    }
+  },
+  {
+    id: "linear-gauge-capacity",
+    wave: "AG Charts Parity",
+    category: "Micro & Dense",
+    title: "GPU Cluster Thermal Linear Gauge",
+    summary: "Segmented linear gauge with threshold bands, target marker, and numeric scale ticks.",
+    spec: {
+      id: "linear-gauge-capacity",
+      kind: "linearGauge",
+      layout: "horizontal",
+      title: "Cluster Utilization",
+      min: 0,
+      max: 100,
+      target: 85,
+      ranges: [60, 85, 100],
+      data: [{ label: "GPU Pool A", utilization: 74 }],
+      series: [{ id: "utilization", mark: "linearGauge", key: "utilization", label: "Utilization %" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",

@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import type { ValueFormatPreset } from "@glimmercn/primitives";
 import {
   computeDashboardDigest,
   matchesFilterPredicate,
@@ -20,6 +21,9 @@ import {
   ComposedChart,
   HeatmapChart,
   HistogramChart,
+  HorizontalBarChart,
+  HorizontalBoxPlotChart,
+  HorizontalWaterfallChart,
   LineChart,
   ScatterChart,
   WaterfallChart,
@@ -29,10 +33,14 @@ import {
   DonutChart,
   FunnelChart,
   GaugeChart,
+  NightingaleChart,
   PieChart,
   PolarAreaChart,
+  RadarAreaChart,
   RadarChart,
-  RadialBarChart
+  RadarLineChart,
+  RadialBarChart,
+  RadialColumnChart
 } from "../radial/RadialCharts.js";
 import {
   ChordChart,
@@ -44,13 +52,14 @@ import {
   TreeChart,
   TreemapChart
 } from "../hierarchy/HierarchyCharts.js";
-import { BulletChart, Sparkline } from "../micro/MicroCharts.js";
+import { BulletChart, LinearGaugeChart, Sparkline } from "../micro/MicroCharts.js";
 import {
   BeeswarmChart,
   BubbleChart,
   CalendarChart,
   DumbbellChart,
   LollipopChart,
+  QuadrantChart,
   RaincloudChart,
   RidgelineChart,
   SlopeChart,
@@ -59,10 +68,12 @@ import {
 import {
   Bar3DChart,
   ColumnRangeChart,
+  HorizontalRangeBarChart,
   MarimekkoChart,
   ParallelCoordinatesChart,
   ParetoChart,
   RangeAreaChart,
+  RangeBarChart,
   StreamgraphChart,
   TilemapChart,
   TimelineChart,
@@ -72,6 +83,7 @@ import {
 } from "../core/CartesianCoreCharts.js";
 import {
   ArcDiagramChart,
+  ConeFunnelChart,
   DrilldownChart,
   NetworkGraph,
   OrganizationChart,
@@ -87,12 +99,19 @@ import {
 } from "../core/ProportionalAndGraphCharts.js";
 import {
   HeikinAshiChart,
+  HlcChart,
+  HollowCandlestickChart,
   KagiChart,
   OhlcChart,
   RenkoChart,
   StockChart
 } from "../stock/StockCharts.js";
-import { MapChart } from "../maps/MapCharts.js";
+import {
+  MapChart,
+  MapLineChart,
+  MapMarkerChart,
+  MapShapeChart
+} from "../maps/MapCharts.js";
 import { GanttChart } from "../gantt/GanttChart.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
@@ -135,11 +154,20 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "radialBar") {
     return <RadialBarChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
+  if (spec.kind === "radialColumn") {
+    return <RadialColumnChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
   if (spec.kind === "funnel") {
     return <FunnelChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
+  if (spec.kind === "coneFunnel") {
+    return <ConeFunnelChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
   if (spec.kind === "gauge") {
     return <GaugeChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
+  if (spec.kind === "linearGauge") {
+    return <LinearGaugeChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
   if (spec.kind === "treemap") {
     return (
@@ -200,6 +228,9 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "bubble") {
     return <BubbleChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
+  if (spec.kind === "quadrant") {
+    return <QuadrantChart data={spec.data} _specOverride={spec} {...sizeProps} />;
+  }
   if (spec.kind === "lollipop") {
     return <LollipopChart data={spec.data} _specOverride={spec} {...sizeProps} />;
   }
@@ -242,6 +273,15 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "rangeArea") {
     return (
       <RangeAreaChart
+        data={spec.data}
+        _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
+        {...sizeProps}
+      />
+    );
+  }
+  if (spec.kind === "rangeBar") {
+    return (
+      <RangeBarChart
         data={spec.data}
         _specOverride={spec as unknown as ChartSpec<Record<string, unknown>>}
         {...sizeProps}
@@ -498,7 +538,12 @@ export function extractChartSpec(
   const title = typeof p.title === "string" ? p.title : undefined;
   const id = typeof p.id === "string" ? p.id : undefined;
 
-  if (element.type === PieChart || element.type === DonutChart || element.type === PolarAreaChart) {
+  if (
+    element.type === PieChart ||
+    element.type === DonutChart ||
+    element.type === PolarAreaChart ||
+    element.type === NightingaleChart
+  ) {
     const firstRow = data[0];
     const cat =
       typeof p.categoryField === "string"
@@ -515,16 +560,27 @@ export function extractChartSpec(
     const kind =
       element.type === DonutChart
         ? "donut"
-        : element.type === PolarAreaChart
+        : element.type === PolarAreaChart || element.type === NightingaleChart
           ? "polarArea"
           : "pie";
+    const seriesFields =
+      kind === "polarArea" && Array.isArray(p.seriesFields) && p.seriesFields.length > 0
+        ? (p.seriesFields as readonly string[])
+        : [val];
     return {
       ...(id ? { id } : {}),
       kind,
       ...(title ? { title } : {}),
+      ...(kind === "polarArea" && typeof p.reversed === "boolean" ? { reversed: p.reversed } : {}),
       data,
       x: { field: cat },
-      series: [{ id: val, mark: kind === "polarArea" ? "polarArea" : "pie", key: val, categoryKey: cat }]
+      series: seriesFields.map((sf) => ({
+        id: sf,
+        mark: kind === "polarArea" ? ("polarArea" as const) : ("pie" as const),
+        key: sf,
+        categoryKey: cat,
+        ...(kind === "polarArea" && p.stackMode === "stacked" ? { stackId: "polar" } : {})
+      }))
     };
   }
 
@@ -546,6 +602,58 @@ export function extractChartSpec(
       ...(Array.isArray(p.ranges) ? { ranges: p.ranges as readonly number[] } : {}),
       data: gaugeData,
       series: [{ id: valField, mark: "gauge", key: valField }]
+    };
+  }
+
+  if (element.type === LinearGaugeChart) {
+    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+    const gaugeData =
+      data.length > 0
+        ? data
+        : typeof p.value === "number"
+          ? [{ label: typeof p.label === "string" ? p.label : (title ?? "Linear Gauge"), [valField]: p.value }]
+          : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "linearGauge",
+      ...(p.layout === "vertical" || p.layout === "horizontal" ? { layout: p.layout } : {}),
+      ...(title ? { title } : {}),
+      ...(typeof p.min === "number" ? { min: p.min } : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      ...(typeof p.target === "number" ? { target: p.target } : {}),
+      ...(Array.isArray(p.ranges) ? { ranges: p.ranges as readonly number[] } : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
+      data: gaugeData,
+      series: [{ id: valField, mark: "linearGauge", key: valField }]
+    };
+  }
+
+  if (element.type === QuadrantChart) {
+    const firstRow = data[0] ?? {};
+    const numCols = Object.keys(firstRow).filter((k) => typeof firstRow[k] === "number");
+    const xField = typeof p.xField === "string" ? p.xField : (numCols[0] ?? "x");
+    const yField = typeof p.yField === "string" ? p.yField : (numCols[1] ?? numCols[0] ?? "y");
+    return {
+      ...(id ? { id } : {}),
+      kind: "quadrant",
+      ...(title ? { title } : {}),
+      ...(typeof p.xThreshold === "number" ? { xThreshold: p.xThreshold } : {}),
+      ...(typeof p.yThreshold === "number" ? { yThreshold: p.yThreshold } : {}),
+      ...(p.quadrantLabels && typeof p.quadrantLabels === "object"
+        ? { quadrantLabels: p.quadrantLabels as ChartSpec["quadrantLabels"] }
+        : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: yField,
+          mark: "quadrant",
+          key: yField,
+          ...(typeof p.sizeField === "string" ? { sizeKey: p.sizeField } : {}),
+          ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+        }
+      ]
     };
   }
 
@@ -681,6 +789,8 @@ export function extractChartSpec(
   if (
     element.type === StockChart ||
     element.type === OhlcChart ||
+    element.type === HlcChart ||
+    element.type === HollowCandlestickChart ||
     element.type === HeikinAshiChart ||
     element.type === KagiChart ||
     element.type === RenkoChart
@@ -693,17 +803,21 @@ export function extractChartSpec(
     const mode =
       element.type === OhlcChart
         ? "ohlc"
-        : element.type === HeikinAshiChart
-          ? "heikinAshi"
-          : element.type === KagiChart
-            ? "kagi"
-            : element.type === RenkoChart
-              ? "renko"
-              : typeof p.defaultSeriesMode === "string"
-                ? (p.defaultSeriesMode as ChartSpec["series"][number]["mark"])
-                : typeof p.defaultMode === "string"
-                  ? (p.defaultMode as ChartSpec["series"][number]["mark"])
-                  : "candlestick";
+        : element.type === HlcChart
+          ? "hlc"
+          : element.type === HollowCandlestickChart
+            ? "hollowCandlestick"
+            : element.type === HeikinAshiChart
+              ? "heikinAshi"
+              : element.type === KagiChart
+                ? "kagi"
+                : element.type === RenkoChart
+                  ? "renko"
+                  : typeof p.defaultSeriesMode === "string"
+                    ? (p.defaultSeriesMode as ChartSpec["series"][number]["mark"])
+                    : typeof p.defaultMode === "string"
+                      ? (p.defaultMode as ChartSpec["series"][number]["mark"])
+                      : "candlestick";
     const compareSeries = Array.isArray(p.compareSeries)
       ? (p.compareSeries as readonly { id?: string; field: string; label?: string; color?: string }[]).map((cs) => ({
           id: cs.id ?? cs.field,
@@ -742,18 +856,49 @@ export function extractChartSpec(
         ? { dataGrouping: p.dataGrouping as ChartSpec["dataGrouping"] }
         : {}),
       ...(typeof p.comparePercent === "boolean" ? { comparePercent: p.comparePercent } : {}),
+      ...(typeof p.priceFormat === "string" || p.scaleType === "log"
+        ? {
+            y: {
+              ...(typeof p.priceFormat === "string"
+                ? { format: p.priceFormat as ValueFormatPreset }
+                : {}),
+              ...(p.scaleType === "log" ? { scale: "log" as const } : {})
+            }
+          }
+        : {}),
+      ...(Array.isArray(p.priceLines) && p.priceLines.length > 0
+        ? {
+            annotations: (
+              p.priceLines as readonly { value: number; label?: string; color?: string }[]
+            ).map((pl) => ({
+              kind: "line" as const,
+              y: pl.value,
+              ...(pl.label ? { label: pl.label } : {}),
+              ...(pl.color ? { color: pl.color } : {})
+            }))
+          }
+        : {}),
       ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
       ...(typeof p.rangeSyncId === "string" ? { rangeSyncId: p.rangeSyncId } : {})
     };
   }
 
-  if (element.type === MapChart) {
+  if (
+    element.type === MapChart ||
+    element.type === MapShapeChart ||
+    element.type === MapLineChart ||
+    element.type === MapMarkerChart
+  ) {
     const joinBy = typeof p.joinBy === "string" ? p.joinBy : "code";
     const valueField = typeof p.valueField === "string" ? p.valueField : "value";
     const mode =
       typeof p.mode === "string"
         ? (p.mode as ChartSpec["series"][number]["mark"])
-        : "choropleth";
+        : element.type === MapLineChart
+          ? "mapline"
+          : element.type === MapMarkerChart
+            ? "mappoint"
+            : "choropleth";
     return {
       ...(id ? { id } : {}),
       kind: "map",
@@ -831,29 +976,149 @@ export function extractChartSpec(
     };
   }
 
-  if (element.type === RadarChart || element.type === RadialBarChart || element.type === FunnelChart) {
+  if (
+    element.type === RadarChart ||
+    element.type === RadarLineChart ||
+    element.type === RadarAreaChart ||
+    element.type === RadialBarChart ||
+    element.type === RadialColumnChart ||
+    element.type === FunnelChart ||
+    element.type === ConeFunnelChart
+  ) {
     const kind =
-      element.type === RadarChart
+      element.type === RadarChart ||
+      element.type === RadarLineChart ||
+      element.type === RadarAreaChart
         ? "radar"
         : element.type === RadialBarChart
           ? "radialBar"
-          : "funnel";
+          : element.type === RadialColumnChart
+            ? "radialColumn"
+            : element.type === ConeFunnelChart
+              ? "coneFunnel"
+              : "funnel";
+    const firstRow = data[0];
     const catField =
       typeof p.angleField === "string"
         ? p.angleField
         : typeof p.categoryField === "string"
           ? p.categoryField
-          : kind === "radar"
-            ? "metric"
-            : "name";
-    const valField = typeof p.valueField === "string" ? p.valueField : "value";
+          : firstRow
+            ? (Object.keys(firstRow).find((k) => typeof firstRow[k] === "string") ??
+              (kind === "radar" ? "metric" : kind === "coneFunnel" ? "stage" : "name"))
+            : kind === "radar"
+              ? "metric"
+              : kind === "coneFunnel"
+                ? "stage"
+                : "name";
+    const valField =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : firstRow
+          ? (Object.keys(firstRow).find((k) => k !== catField && typeof firstRow[k] === "number") ??
+            "value")
+          : "value";
+    const parsedChildren = p.children
+      ? parseCartesianChildren(p.children as React.ReactNode, kind, data)
+      : null;
+    const seriesFields =
+      Array.isArray(p.seriesFields) && p.seriesFields.length > 0
+        ? (p.seriesFields as readonly string[])
+        : null;
+    const stackMode = p.stackMode;
+    const radarVariant: "area" | "line" | undefined =
+      element.type === RadarLineChart
+        ? "line"
+        : element.type === RadarAreaChart
+          ? "area"
+          : p.variant === "line" || p.variant === "area"
+            ? p.variant
+            : undefined;
+    const series =
+      parsedChildren && parsedChildren.series.length > 0
+        ? parsedChildren.series
+        : (seriesFields ?? [valField]).map((sf) => ({
+            id: sf,
+            mark: kind as ChartSpec["series"][number]["mark"],
+            key: sf,
+            categoryKey: catField,
+            ...(stackMode === "stacked" || stackMode === "normalized"
+              ? { stackId: `${kind}-stack` }
+              : {}),
+            ...(stackMode === "normalized" ? { stackOffset: "expand" as const } : {})
+          }));
     return {
       ...(id ? { id } : {}),
       kind,
       ...(title ? { title } : {}),
+      ...(p.layout === "horizontal" || p.layout === "vertical" ? { layout: p.layout } : {}),
+      ...(radarVariant ? { radarVariant } : {}),
+      ...(typeof p.reversed === "boolean" ? { reversed: p.reversed } : {}),
+      ...(typeof p.innerRadiusRatio === "number" ? { innerRadiusRatio: p.innerRadiusRatio } : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
       data,
-      x: { field: catField },
-      series: [{ id: valField, mark: kind, key: valField, categoryKey: catField }]
+      x: { field: parsedChildren?.x?.field ?? catField },
+      series
+    };
+  }
+
+  if (element.type === RangeBarChart || element.type === HorizontalRangeBarChart) {
+    const firstRow = data[0] ?? {};
+    const keys = Object.keys(firstRow);
+    const xField =
+      typeof p.xField === "string"
+        ? p.xField
+        : typeof p.categoryField === "string"
+          ? p.categoryField
+          : (keys.find((k) => typeof firstRow[k] === "string") ?? keys[0] ?? "category");
+    const layout =
+      element.type === HorizontalRangeBarChart
+        ? "horizontal"
+        : p.layout === "horizontal"
+          ? "horizontal"
+          : undefined;
+    const rangeSeries = Array.isArray(p.rangeSeries)
+      ? (p.rangeSeries as readonly {
+          id?: string;
+          label?: string;
+          lowField: string;
+          highField: string;
+          color?: string;
+        }[])
+      : null;
+    const numKeys = keys.filter((k) => k !== xField && typeof firstRow[k] === "number");
+    const lowField = typeof p.lowField === "string" ? p.lowField : (numKeys[0] ?? "low");
+    const highField =
+      typeof p.highField === "string" ? p.highField : (numKeys[1] ?? numKeys[0] ?? "high");
+    return {
+      ...(id ? { id } : {}),
+      kind: "rangeBar",
+      ...(layout ? { layout } : {}),
+      ...(title ? { title } : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
+      data,
+      x: { field: xField },
+      series: rangeSeries
+        ? rangeSeries.map((rs, idx) => ({
+            id: rs.id ?? `${rs.lowField}-${rs.highField}-${idx}`,
+            mark: "rangeBar" as const,
+            key: rs.highField,
+            lowKey: rs.lowField,
+            highKey: rs.highField,
+            y0Key: rs.lowField,
+            ...(rs.label ? { label: rs.label } : {}),
+            ...(rs.color ? { color: rs.color } : {})
+          }))
+        : [
+            {
+              id: highField,
+              mark: "rangeBar",
+              key: highField,
+              lowKey: lowField,
+              highKey: highField,
+              y0Key: lowField
+            }
+          ]
     };
   }
 
@@ -935,28 +1200,39 @@ export function extractChartSpec(
       ...(id ? { id } : {}),
       kind: coreKind,
       ...(title ? { title } : {}),
+      ...(typeof p.invertedDifference === "boolean"
+        ? { invertedDifference: p.invertedDifference }
+        : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
       data,
       x: { field: xField },
       series: seriesFields.map((f) => ({
         id: f,
         mark: coreKind as ChartSpec["series"][number]["mark"],
         key: f,
-        ...(typeof p.lowField === "string" ? { y0Key: p.lowField } : {})
+        ...(typeof p.lowField === "string" ? { y0Key: p.lowField, lowKey: p.lowField } : {}),
+        ...(typeof p.highField === "string" ? { highKey: p.highField } : {})
       }))
     };
   }
 
-  const cartesianComponentMarks = new Map<unknown, { kind: ChartSpec["kind"]; mark: ChartSpec["series"][number]["mark"] }>([
+  const cartesianComponentMarks = new Map<
+    unknown,
+    { kind: ChartSpec["kind"]; mark: ChartSpec["series"][number]["mark"]; horizontal?: boolean }
+  >([
     [LineChart, { kind: "cartesian", mark: "line" }],
     [AreaChart, { kind: "cartesian", mark: "area" }],
     [BarChart, { kind: "cartesian", mark: "bar" }],
+    [HorizontalBarChart, { kind: "cartesian", mark: "bar", horizontal: true }],
     [ScatterChart, { kind: "cartesian", mark: "scatter" }],
     [CartesianChart, { kind: "cartesian", mark: "line" }],
     [ComposedChart, { kind: "cartesian", mark: "line" }],
     [HistogramChart, { kind: "histogram", mark: "bar" }],
     [BoxPlotChart, { kind: "boxplot", mark: "boxplot" }],
+    [HorizontalBoxPlotChart, { kind: "boxplot", mark: "boxplot", horizontal: true }],
     [CandlestickChart, { kind: "candlestick", mark: "candlestick" }],
     [WaterfallChart, { kind: "waterfall", mark: "waterfall" }],
+    [HorizontalWaterfallChart, { kind: "waterfall", mark: "waterfall", horizontal: true }],
     [HeatmapChart, { kind: "heatmap", mark: "heatmap" }]
   ]);
 
@@ -971,11 +1247,12 @@ export function extractChartSpec(
           }
         : true
       : undefined;
+    const isHorizontal = Boolean(match.horizontal || p.layout === "horizontal");
     return {
       ...(id ? { id } : {}),
       kind: match.kind,
       ...(title ? { title } : {}),
-      ...(p.layout === "horizontal" ? { layout: "horizontal" } : {}),
+      ...(isHorizontal ? { layout: "horizontal" } : {}),
       data,
       ...(parsed.x ? { x: parsed.x } : {}),
       y: parsed.yAxes,

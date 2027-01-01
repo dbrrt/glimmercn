@@ -81,7 +81,24 @@ import {
   DashboardGrid,
   exportChartCsv,
   extractDigestFromElement,
-  serializeChartSvg
+  serializeChartSvg,
+  QuadrantChart,
+  RangeBarChart,
+  HorizontalRangeBarChart,
+  RadialColumnChart,
+  ConeFunnelChart,
+  LinearGaugeChart,
+  RadarLineChart,
+  RadarAreaChart,
+  NightingaleChart,
+  HorizontalBarChart,
+  HorizontalBoxPlotChart,
+  HorizontalWaterfallChart,
+  HollowCandlestickChart,
+  HlcChart,
+  MapShapeChart,
+  MapLineChart,
+  MapMarkerChart
 } from "@glimmercn/react";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
@@ -1429,5 +1446,403 @@ describe("@glimmercn/react", () => {
     // Title must live in its own sibling block above the toolbar rather than sharing a squeezed flex row
     expect(toolbar.parentElement).toBe(chartRoot);
     cleanup();
+  });
+
+  it("supports StockChart Phase 1-3: plot-wide crosshair, OHLCV HUD, flags, wheel/pan zoom, priceFormat/last-price/log scale, indicator chips, sub-pane readouts, non-time modes, and priceLines", () => {
+    const ohlc = Array.from({ length: 40 }, (_, i) => ({
+      date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      open: 100 + i * 2,
+      high: 106 + i * 2,
+      low: 98 + i * 2,
+      close: 104 + i * 2,
+      volume: 10_000 + i * 500
+    }));
+
+    const clickedFlags: { title: string; index: number }[] = [];
+    const view = render(
+      <StockChart
+        id="stock-enhanced"
+        title="ACME Enhanced"
+        data={ohlc}
+        width={760}
+        height={460}
+        showVolume
+        indicators={["sma", "ema", "bollinger", "rsi", "macd"]}
+        indicatorOptions={{
+          smaPeriod: 5,
+          emaPeriod: 8,
+          rsiPeriod: 7,
+          macdFast: 5,
+          macdSlow: 12,
+          macdSignal: 4
+        }}
+        priceFormat="currency"
+        priceLines={[{ value: 150, label: "Target $150", color: "#10b981" }]}
+        stockFlags={[{ date: "2026-01-10", title: "E", text: "Earnings Beat" }]}
+        onFlagClick={(flag, index) => clickedFlags.push({ title: flag.title, index })}
+      />
+    );
+
+    // Phase 2: priceFormat & last-price line
+    const lastPriceEl = view.container.querySelector("[data-glimmer-role='stock-last-price']")!;
+    expect(lastPriceEl).not.toBeNull();
+    expect(lastPriceEl.textContent).toContain("$");
+    const yAxisText = view.container.querySelector("[data-glimmer-role='y-axis']")!.textContent ?? "";
+    expect(yAxisText).toContain("$");
+
+    // Phase 3: programmatic priceLines
+    const priceLinesWrap = view.container.querySelector("[data-glimmer-role='stock-price-lines']")!;
+    expect(priceLinesWrap).not.toBeNull();
+    expect(priceLinesWrap.textContent).toContain("Target $150");
+
+    // Phase 1: OHLCV HUD initially shows latest bar & Window return
+    const hud = view.container.querySelector("[data-glimmer-role='stock-hud']")!;
+    expect(hud.textContent).toContain("2026-01-40");
+    expect(hud.textContent).toContain("Window");
+    expect(hud.textContent).toContain("$182");
+
+    // Phase 3: custom indicatorOptions reflected in chips & sub-panes + subpane-y-axis
+    const chipsWrap = view.container.querySelector("[data-glimmer-role='stock-indicator-chips']")!;
+    expect(chipsWrap.textContent).toContain("SMA(5)");
+    expect(chipsWrap.textContent).toContain("EMA(8)");
+    expect(view.container.querySelector("[data-glimmer-indicator='rsi']")!.textContent).toContain("RSI(7):");
+    expect(view.container.querySelector("[data-glimmer-indicator='macd']")!.textContent).toContain("MACD(5,12,4):");
+    expect(view.container.querySelectorAll("[data-glimmer-role='subpane-y-axis']").length).toBe(3);
+
+    // Toggle SMA chip off and back on
+    const smaChip = view.container.querySelector("[data-glimmer-indicator-chip='sma']")!;
+    expect(smaChip.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(smaChip);
+    expect(smaChip.getAttribute("aria-pressed")).toBe("false");
+    expect(view.container.querySelector("[data-glimmer-indicator='sma']")).toBeNull();
+    fireEvent.click(smaChip);
+    expect(view.container.querySelector("[data-glimmer-indicator='sma']")).not.toBeNull();
+
+    // Phase 1: plot-wide hover snaps to bar & renders synchronized crosshair + price pill + tooltip indicators
+    const interactivePlot = view.container.querySelector("[data-glimmer-role='stock-plot-interactive']")!;
+    fireEvent(interactivePlot, new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 120 }));
+    expect(view.container.querySelector("[data-glimmer-role='stock-crosshair-x']")).not.toBeNull();
+    expect(view.container.querySelector("[data-glimmer-role='stock-crosshair-y']")).not.toBeNull();
+    const pill = view.container.querySelector("[data-glimmer-role='stock-crosshair-price-pill']")!;
+    expect(pill.textContent).toContain("$");
+    expect(hud.textContent).toContain("Δ");
+    const tooltip = view.container.querySelector("[data-glimmer-role='tooltip']")!;
+    expect(tooltip.textContent).toContain("SMA(5)");
+    expect(tooltip.textContent).toContain("RSI(7)");
+
+    // Pointer leave clears crosshair
+    fireEvent.pointerLeave(interactivePlot);
+    expect(view.container.querySelector("[data-glimmer-role='stock-crosshair-x']")).toBeNull();
+
+    // Phase 1: Flag hover & click
+    const flagEl = view.container.querySelector("[data-glimmer-role='stock-flag']")!;
+    fireEvent.pointerEnter(flagEl);
+    expect(view.container.querySelector("[data-glimmer-role='tooltip']")!.textContent).toContain("Earnings Beat");
+    fireEvent.click(flagEl);
+    expect(clickedFlags).toEqual([{ title: "E", index: 0 }]);
+
+    // Phase 2: Log scale toggle
+    const logBtn = view.container.querySelector("[data-glimmer-stock-scale='log']")!;
+    expect(logBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(logBtn);
+    expect(logBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(logBtn);
+    expect(logBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Phase 2: Wheel zoom narrows bar count, drag pan shifts window, dblclick resets
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(40);
+    fireEvent.wheel(interactivePlot, { deltaY: -120, clientX: 300, clientY: 120 });
+    const zoomedCount = view.container.querySelectorAll("[data-glimmer-role='datum']").length;
+    expect(zoomedCount).toBeLessThan(40);
+    expect(zoomedCount).toBeGreaterThanOrEqual(4);
+
+    const firstDateZoomed = view.container.querySelector("[data-glimmer-role='x-axis'] text")!.textContent;
+    fireEvent(interactivePlot, new MouseEvent("pointerdown", { bubbles: true, clientX: 300 }));
+    fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 120 }));
+    fireEvent(window, new MouseEvent("pointerup", { bubbles: true, clientX: 120 }));
+    const firstDatePanned = view.container.querySelector("[data-glimmer-role='x-axis'] text")!.textContent;
+    expect(firstDatePanned).not.toBe(firstDateZoomed);
+
+    fireEvent.doubleClick(interactivePlot);
+    expect(view.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(40);
+
+    // Phase 3: Non-time modes (Renko, P&F, Kagi) adapted X-axis & hover
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='renko']")!);
+    expect(view.container.querySelector("[data-glimmer-role='x-axis']")!.textContent).toContain("#1");
+    fireEvent(interactivePlot, new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 120 }));
+    expect(view.container.querySelector("[data-glimmer-role='tooltip']")!.textContent).toContain("Brick #");
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='pointAndFigure']")!);
+    expect(view.container.querySelector("[data-glimmer-role='x-axis']")!.textContent).toContain("Col 1");
+    fireEvent(interactivePlot, new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 120 }));
+    expect(view.container.querySelector("[data-glimmer-role='tooltip']")!.textContent).toContain("High Box");
+
+    fireEvent.click(view.container.querySelector("[data-glimmer-stock-mode='kagi']")!);
+    fireEvent(interactivePlot, new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 120 }));
+    expect(view.container.querySelector("[data-glimmer-role='tooltip']")!.textContent).toContain("Kagi Price");
+    cleanup();
+
+    // extractChartSpec + <Chart spec> roundtrip preserves priceFormat, scaleType, and priceLines
+    const roundtripSpec = extractChartSpec(
+      <StockChart
+        data={ohlc}
+        priceFormat="currency"
+        scaleType="log"
+        priceLines={[{ value: 150, label: "Roundtrip $150", color: "#10b981" }]}
+      />
+    )!;
+    const rtView = render(<Chart spec={roundtripSpec} width={640} height={360} />);
+    expect(rtView.container.querySelector("[data-glimmer-stock-scale='log']")!.getAttribute("aria-pressed")).toBe("true");
+    expect(rtView.container.querySelector("[data-glimmer-role='stock-price-lines']")!.textContent).toContain("Roundtrip $150");
+    expect(rtView.container.querySelector("[data-glimmer-role='y-axis']")!.textContent).toContain("$");
+    cleanup();
+  });
+
+  it("renders all AG Charts Gallery parity components and round-trips through extractChartSpec and <Chart spec>", () => {
+    const quadrantEl = (
+      <QuadrantChart
+        id="ag-quadrant"
+        title="Magic Quadrant"
+        data={[
+          { vendor: "Alpha", vision: 84, execution: 90, arr: 120, segment: "Core" },
+          { vendor: "Beta", vision: 35, execution: 72, arr: 80, segment: "Cloud" },
+          { vendor: "Gamma", vision: 76, execution: 40, arr: 55, segment: "Core" },
+          { vendor: "Delta", vision: 28, execution: 31, arr: 30, segment: "Startup" }
+        ]}
+        xField="vision"
+        yField="execution"
+        sizeField="arr"
+        categoryField="segment"
+        labelField="vendor"
+        xThreshold={50}
+        yThreshold={55}
+        showLabels
+        width={640}
+        height={360}
+      />
+    );
+    const qSpec = extractChartSpec(quadrantEl)!;
+    expect(qSpec.kind).toBe("quadrant");
+    expect(qSpec.xThreshold).toBe(50);
+    const qView = render(<Chart spec={qSpec} width={640} height={360} />);
+    expect(qView.container.querySelector("[data-glimmer-kind='quadrant']")).not.toBeNull();
+    expect(qView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(4);
+    cleanup();
+
+    const rangeBarEl = (
+      <HorizontalRangeBarChart
+        id="ag-range-bar"
+        title="Deployment Windows"
+        data={[
+          { service: "Auth", start: 2, end: 9 },
+          { service: "Billing", start: 6, end: 15 },
+          { service: "Search", start: 11, end: 22 }
+        ]}
+        xField="service"
+        lowField="start"
+        highField="end"
+        showLabels
+        width={640}
+        height={280}
+      />
+    );
+    const rbSpec = extractChartSpec(rangeBarEl)!;
+    expect(rbSpec.kind).toBe("rangeBar");
+    expect(rbSpec.layout).toBe("horizontal");
+    const rbView = render(<Chart spec={rbSpec} width={640} height={280} />);
+    expect(rbView.container.querySelector("[data-glimmer-kind='rangeBar']")).not.toBeNull();
+    expect(rbView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(3);
+    cleanup();
+
+    const groupedRangeView = render(
+      <RangeBarChart
+        data={[
+          { month: "Jan", l1: 2, h1: 8, l2: 4, h2: 11 },
+          { month: "Feb", l1: 5, h1: 12, l2: 6, h2: 14 }
+        ]}
+        xField="month"
+        rangeSeries={[
+          { id: "y24", lowField: "l1", highField: "h1" },
+          { id: "y25", lowField: "l2", highField: "h2" }
+        ]}
+        width={600}
+        height={260}
+      />
+    );
+    expect(groupedRangeView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(4);
+    cleanup();
+
+    const invRangeView = render(
+      <RangeAreaChart
+        data={[
+          { month: "Jan", low: 10, high: 22 },
+          { month: "Feb", low: 25, high: 14 },
+          { month: "Mar", low: 12, high: 28 }
+        ]}
+        xField="month"
+        lowField="low"
+        highField="high"
+        invertedDifference
+        showLabels
+        width={600}
+        height={260}
+      />
+    );
+    expect(invRangeView.container.querySelector("[data-glimmer-kind='rangeArea']")).not.toBeNull();
+    cleanup();
+
+    const radialColEl = (
+      <RadialColumnChart
+        id="ag-radial-col"
+        title="Grouped Radial Column"
+        data={[
+          { q: "Q1", cloud: 70, ai: 55 },
+          { q: "Q2", cloud: 85, ai: 72 },
+          { q: "Q3", cloud: 92, ai: 88 }
+        ]}
+        categoryField="q"
+        seriesFields={["cloud", "ai"]}
+        stackMode="grouped"
+        width={480}
+        height={320}
+      />
+    );
+    const rcSpec = extractChartSpec(radialColEl)!;
+    expect(rcSpec.kind).toBe("radialColumn");
+    expect(rcSpec.series.length).toBe(2);
+    const rcView = render(<Chart spec={rcSpec} width={480} height={320} />);
+    expect(rcView.container.querySelector("[data-glimmer-kind='radialColumn']")).not.toBeNull();
+    expect(rcView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(6);
+    cleanup();
+
+    const coneEl = (
+      <ConeFunnelChart
+        id="ag-cone"
+        title="Cone Funnel"
+        layout="horizontal"
+        data={[
+          { stage: "Visit", count: 1000 },
+          { stage: "Signup", count: 480 },
+          { stage: "Paid", count: 160 }
+        ]}
+        categoryField="stage"
+        valueField="count"
+        width={600}
+        height={260}
+      />
+    );
+    const cfSpec = extractChartSpec(coneEl)!;
+    expect(cfSpec.kind).toBe("coneFunnel");
+    expect(cfSpec.layout).toBe("horizontal");
+    const cfView = render(<Chart spec={cfSpec} width={600} height={260} />);
+    expect(cfView.container.querySelector("[data-glimmer-kind='coneFunnel']")).not.toBeNull();
+    expect(cfView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(3);
+    cleanup();
+
+    const linGaugeEl = (
+      <LinearGaugeChart
+        id="ag-lin-gauge"
+        title="Capacity"
+        value={74}
+        min={0}
+        max={100}
+        target={85}
+        ranges={[50, 80, 100]}
+        width={500}
+        height={120}
+      />
+    );
+    const lgSpec = extractChartSpec(linGaugeEl)!;
+    expect(lgSpec.kind).toBe("linearGauge");
+    expect(lgSpec.target).toBe(85);
+    const lgView = render(<Chart spec={lgSpec} width={500} height={120} />);
+    expect(lgView.container.querySelector("[data-glimmer-kind='linearGauge']")).not.toBeNull();
+    const lgDigest = extractDigestFromElement(
+      lgView.container.querySelector("[data-glimmer-kind='linearGauge']")!
+    ) as ChartDigest;
+    expect(lgDigest.status).toBe("ready");
+    cleanup();
+
+    // Polar, Horizontal Cartesian, Stock HLC/Hollow, and Map wrappers
+    const polarData = [
+      { metric: "Speed", a: 80, b: 65 },
+      { metric: "Safety", a: 90, b: 78 },
+      { metric: "Scale", a: 85, b: 82 }
+    ];
+    expect(extractChartSpec(<RadarLineChart data={polarData} angleField="metric" valueField="a" />)?.radarVariant).toBe("line");
+    expect(extractChartSpec(<RadarAreaChart data={polarData} angleField="metric" valueField="a" />)?.radarVariant).toBe("area");
+    const nightSpec = extractChartSpec(
+      <NightingaleChart data={polarData} categoryField="metric" seriesFields={["a", "b"]} stackMode="stacked" reversed />
+    )!;
+    expect(nightSpec.kind).toBe("polarArea");
+    expect(nightSpec.reversed).toBe(true);
+
+    const hBarEl = (
+      <HorizontalBarChart
+        data={[
+          { region: "NA", cloud: 120, edge: 60 },
+          { region: "EU", cloud: 95, edge: 48 }
+        ]}
+        width={560}
+        height={240}
+      >
+        <XAxis field="region" />
+        <BarSeries field="cloud" stackId="s" />
+        <BarSeries field="edge" stackId="s" />
+      </HorizontalBarChart>
+    );
+    expect(extractChartSpec(hBarEl)?.layout).toBe("horizontal");
+    const hBarView = render(hBarEl);
+    expect(hBarView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(4);
+    cleanup();
+
+    const hWfView = render(
+      <HorizontalWaterfallChart
+        data={[
+          { step: "Start", delta: 100 },
+          { step: "Add", delta: 40 },
+          { step: "Cost", delta: -25 }
+        ]}
+        width={560}
+        height={240}
+      >
+        <XAxis field="step" />
+        <BarSeries field="delta" />
+      </HorizontalWaterfallChart>
+    );
+    expect(hWfView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(3);
+    cleanup();
+
+    const hBpView = render(
+      <HorizontalBoxPlotChart
+        data={[
+          { group: "G1", s1: [10, 15, 20, 25, 35], s2: [14, 18, 24, 30, 40] },
+          { group: "G2", s1: [12, 17, 22, 28, 38], s2: [16, 21, 27, 33, 44] }
+        ]}
+        width={560}
+        height={240}
+      >
+        <XAxis field="group" />
+        <LineSeries field="s1" />
+        <LineSeries field="s2" />
+      </HorizontalBoxPlotChart>
+    );
+    expect(hBpView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(4);
+    cleanup();
+
+    const ohlc = [
+      { date: "2026-03-01", open: 100, high: 108, low: 97, close: 105 },
+      { date: "2026-03-02", open: 105, high: 110, low: 101, close: 102 }
+    ];
+    expect(extractChartSpec(<HlcChart data={ohlc} />)?.series[0]?.mark).toBe("hlc");
+    expect(extractChartSpec(<HollowCandlestickChart data={ohlc} />)?.series[0]?.mark).toBe("hollowCandlestick");
+    const hlcView = render(<HlcChart data={ohlc} width={560} height={280} />);
+    expect(hlcView.container.querySelectorAll("[data-glimmer-role='datum']").length).toBe(2);
+    cleanup();
+
+    const mapData = [{ code: "NA", value: 100 }, { code: "EU", value: 80 }];
+    expect(extractChartSpec(<MapShapeChart data={mapData} />)?.series[0]?.mark).toBe("choropleth");
+    expect(extractChartSpec(<MapLineChart data={mapData} />)?.series[0]?.mark).toBe("mapline");
+    expect(extractChartSpec(<MapMarkerChart data={mapData} />)?.series[0]?.mark).toBe("mappoint");
   });
 });
