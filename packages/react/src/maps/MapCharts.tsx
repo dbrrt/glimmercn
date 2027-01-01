@@ -409,6 +409,7 @@ export function MapChart<TDatum = Record<string, unknown>>(
             data-glimmer-role="map-controls"
             style={{
               display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
               justifyContent: "flex-end",
               gap: 6,

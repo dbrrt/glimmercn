@@ -1405,4 +1405,29 @@ describe("@glimmercn/react", () => {
     expect(exported[3]?.payload).toContain("<LineChart");
     cleanup();
   });
+
+  it("clamps ChartRoot width to container bounds and stacks title above headerSlot controls", () => {
+    const view = render(
+      <StockChart
+        id="grid-clamp-stock"
+        title="Equity Price (Synced Brush Window)"
+        data={[
+          { date: "2026-01-01", open: 100, high: 105, low: 99, close: 104, volume: 1000 },
+          { date: "2026-01-02", open: 104, high: 108, low: 102, close: 107, volume: 1200 }
+        ]}
+        width={520}
+        height={300}
+      />
+    );
+
+    const chartRoot = view.container.querySelector("[data-glimmer-chart='grid-clamp-stock']") as HTMLElement;
+    expect(chartRoot.style.maxWidth).toBe("100%");
+    expect(chartRoot.style.minWidth).toBe("0");
+
+    const toolbar = view.container.querySelector("[data-glimmer-role='stock-toolbar']") as HTMLElement;
+    expect(toolbar).not.toBeNull();
+    // Title must live in its own sibling block above the toolbar rather than sharing a squeezed flex row
+    expect(toolbar.parentElement).toBe(chartRoot);
+    cleanup();
+  });
 });

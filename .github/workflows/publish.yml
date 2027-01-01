@@ -1,0 +1,85 @@
+name: Publish Packages to npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run npm publish --dry-run without publishing"
+        required: false
+        type: boolean
+        default: false
+      dist_tag:
+        description: "npm distribution tag (e.g. latest, next)"
+        required: false
+        type: string
+        default: "latest"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "npm-publish"
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build packages, typecheck & run unit tests
+        run: |
+          npm run build:packages
+          npm run typecheck
+          npm test
+
+      - name: Publish workspace packages in dependency order
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          DIST_TAG: ${{ inputs.dist_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ "${DRY_RUN}" != "true" ]; then
+            echo "::error::NPM_TOKEN secret is not set"
+            exit 1
+          fi
+
+          PACKAGES=(
+            "packages/primitives"
+            "packages/digest"
+            "packages/react"
+            "packages/cli"
+          )
+
+          for pkg_dir in "${PACKAGES[@]}"; do
+            pkg_name=$(node -p "require('./${pkg_dir}/package.json').name")
+            pkg_version=$(node -p "require('./${pkg_dir}/package.json').version")
+
+            if [ "${DRY_RUN}" != "true" ] && npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
+              echo "Skipping ${pkg_name}@${pkg_version} (already published)"
+              continue
+            fi
+
+            echo "Publishing ${pkg_name}@${pkg_version} (tag=${DIST_TAG}, dry_run=${DRY_RUN})..."
+            args=(--workspace "${pkg_name}" --access public --tag "${DIST_TAG}")
+            if [ "${DRY_RUN}" = "true" ]; then
+              args+=(--dry-run)
+            fi
+            npm publish "${args[@]}"
+          done

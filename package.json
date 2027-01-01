@@ -8,6 +8,7 @@
     "apps/*"
   ],
   "scripts": {
+    "build:packages": "tsc -b packages/primitives/tsconfig.json packages/digest/tsconfig.json packages/react/tsconfig.json packages/cli/tsconfig.json",
     "typecheck": "tsc -b tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",

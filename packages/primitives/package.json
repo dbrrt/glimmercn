@@ -2,21 +2,80 @@
   "name": "@glimmercn/primitives",
   "version": "0.1.0",
   "description": "Pure TypeScript visualization math, scales, shapes, OKLCH colors, spatial hit-testing, and layouts (D3.js replacement)",
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./array": "./src/array/index.ts",
-    "./color": "./src/color/index.ts",
-    "./scale": "./src/scale/index.ts",
-    "./shape": "./src/shape/index.ts",
-    "./spatial": "./src/spatial/index.ts",
-    "./hierarchy": "./src/hierarchy/index.ts",
-    "./flow": "./src/flow/index.ts",
-    "./geo": "./src/geo/index.ts",
-    "./indicators": "./src/indicators/index.ts",
-    "./layout": "./src/layout/index.ts"
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    },
+    "./array": {
+      "types": "./dist/src/array/index.d.ts",
+      "import": "./dist/src/array/index.js",
+      "default": "./dist/src/array/index.js"
+    },
+    "./color": {
+      "types": "./dist/src/color/index.d.ts",
+      "import": "./dist/src/color/index.js",
+      "default": "./dist/src/color/index.js"
+    },
+    "./scale": {
+      "types": "./dist/src/scale/index.d.ts",
+      "import": "./dist/src/scale/index.js",
+      "default": "./dist/src/scale/index.js"
+    },
+    "./shape": {
+      "types": "./dist/src/shape/index.d.ts",
+      "import": "./dist/src/shape/index.js",
+      "default": "./dist/src/shape/index.js"
+    },
+    "./spatial": {
+      "types": "./dist/src/spatial/index.d.ts",
+      "import": "./dist/src/spatial/index.js",
+      "default": "./dist/src/spatial/index.js"
+    },
+    "./hierarchy": {
+      "types": "./dist/src/hierarchy/index.d.ts",
+      "import": "./dist/src/hierarchy/index.js",
+      "default": "./dist/src/hierarchy/index.js"
+    },
+    "./flow": {
+      "types": "./dist/src/flow/index.d.ts",
+      "import": "./dist/src/flow/index.js",
+      "default": "./dist/src/flow/index.js"
+    },
+    "./geo": {
+      "types": "./dist/src/geo/index.d.ts",
+      "import": "./dist/src/geo/index.js",
+      "default": "./dist/src/geo/index.js"
+    },
+    "./indicators": {
+      "types": "./dist/src/indicators/index.d.ts",
+      "import": "./dist/src/indicators/index.js",
+      "default": "./dist/src/indicators/index.js"
+    },
+    "./layout": {
+      "types": "./dist/src/layout/index.d.ts",
+      "import": "./dist/src/layout/index.js",
+      "default": "./dist/src/layout/index.js"
+    }
+  },
+  "files": [
+    "dist/src"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dbrrt/glimmercn.git",
+    "directory": "packages/primitives"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json"
   }
 }

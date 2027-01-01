@@ -475,6 +475,8 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
         style={{
           position: "relative",
           width: props.width !== undefined ? `${props.width}px` : "100%",
+          maxWidth: "100%",
+          minWidth: 0,
           fontFamily:
             "var(--glimmer-font-sans, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif)",
           color: themeTokens.foreground,
@@ -497,21 +499,16 @@ export function ChartRoot(props: ChartRootProps): React.ReactElement {
         {props.title ? (
           <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
               padding: "8px 12px 2px 12px",
               fontSize: 13,
               fontWeight: 600,
               letterSpacing: "-0.01em"
             }}
           >
-            <span>{props.title}</span>
-            {resolvedHeader}
+            {props.title}
           </div>
-        ) : (
-          resolvedHeader
-        )}
+        ) : null}
+        {resolvedHeader}
 
         {errorDiagnostics.length > 0 ? (
           <div

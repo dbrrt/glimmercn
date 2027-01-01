@@ -117,7 +117,6 @@ function LinkedDashboardDemo(props: {
       id="linked-telemetry"
       title="Daily Revenue & Pipeline (Brush Sync + Shared Legend)"
       data={TIME_SERIES}
-      width={780}
       height={260}
       theme={props.theme}
     >
@@ -133,10 +132,16 @@ function LinkedDashboardDemo(props: {
 
   return (
     <ChartDashboardProvider syncLegend defaultRanges={{ timeline: [0.15, 0.85] }}>
-      <div style={{ display: "grid", gap: 16, maxWidth: 1120 }}>
+      <div style={{ display: "grid", gap: 16, width: "100%", maxWidth: 1120 }}>
         <SelectionStatusBar />
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
+            gap: 12
+          }}
+        >
           <KpiCard
             title="North America ARR"
             value={1_240_000}
@@ -166,7 +171,13 @@ function LinkedDashboardDemo(props: {
           />
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14 }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+            gap: 14
+          }}
+        >
           <MapChart
             id="linked-map"
             title="Regional ARR (Click Region to Cross-Filter)"
@@ -174,7 +185,6 @@ function LinkedDashboardDemo(props: {
             joinBy="region"
             valueField="arr"
             linkField="region"
-            width={520}
             height={300}
             theme={props.theme}
           />
@@ -183,7 +193,6 @@ function LinkedDashboardDemo(props: {
             title="ARR by Region (Click Bar to Cross-Filter)"
             data={REGIONAL_REVENUE}
             linkField="region"
-            width={520}
             height={300}
             theme={props.theme}
           >
@@ -194,7 +203,7 @@ function LinkedDashboardDemo(props: {
           </BarChart>
         </div>
 
-        <div style={{ display: "grid", gap: 8 }}>
+        <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <ChartExportToolbar
               targetRef={lineChartRef}
@@ -204,17 +213,22 @@ function LinkedDashboardDemo(props: {
               theme={props.theme}
             />
           </div>
-          <div ref={lineChartRef}>{lineElement}</div>
+          <div ref={lineChartRef} style={{ minWidth: 0 }}>{lineElement}</div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14 }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+            gap: 14
+          }}
+        >
           <StockChart
             id="linked-stock"
             title="Equity Price (Synced Brush Window)"
             data={TIME_SERIES}
             rangeSyncId="timeline"
             showVolume
-            width={520}
             height={300}
             theme={props.theme}
           />
@@ -225,7 +239,6 @@ function LinkedDashboardDemo(props: {
             linkField="region"
             rangeSyncId="timeline"
             showNavigator
-            width={520}
             height={300}
             theme={props.theme}
           />

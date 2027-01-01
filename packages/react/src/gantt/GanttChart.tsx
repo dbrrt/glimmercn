@@ -547,6 +547,7 @@ export function GanttChart(props: GanttChartProps): React.ReactElement {
             data-glimmer-role="gantt-controls"
             style={{
               display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
               justifyContent: "flex-end",
               gap: 6,
