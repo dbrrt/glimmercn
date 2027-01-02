@@ -357,4 +357,112 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
     expect(bar3dBraille).toContain("3D bar3dGrid: 2 samples");
     expect(/[\u2801-\u28ff]/.test(bar3dBraille)).toBe(true);
   });
+
+  it("renders Braille terminal plots for TopoJSON Equal Earth map, Sugiyama DAG, ROC/PR, Calibration, and ConfusionMatrix", () => {
+    const topoMapBraille = renderBrailleChart({
+      kind: "map",
+      title: "TopoJSON Equal Earth",
+      projection: "equalEarth",
+      topology: {
+        type: "Topology",
+        transform: { scale: [1, 1], translate: [-120, -40] },
+        arcs: [
+          [
+            [0, 60],
+            [60, 0],
+            [0, -40],
+            [-60, 0],
+            [0, 40]
+          ],
+          [
+            [110, 80],
+            [50, 0],
+            [0, -50],
+            [-50, 0],
+            [0, 50]
+          ]
+        ],
+        objects: {
+          world: {
+            type: "GeometryCollection",
+            geometries: [
+              { type: "Polygon", id: "WEST", properties: { code: "WEST" }, arcs: [[0]] },
+              { type: "Polygon", id: "EAST", properties: { code: "EAST" }, arcs: [[1]] }
+            ]
+          }
+        }
+      },
+      data: [
+        { code: "WEST", value: 120 },
+        { code: "EAST", value: 210 }
+      ],
+      x: { field: "code" },
+      series: [{ mark: "choropleth", key: "value" }]
+    });
+    expect(topoMapBraille).toContain("Regions: 2 · Projection: equalEarth");
+    expect(/[\u2801-\u28ff]/.test(topoMapBraille)).toBe(true);
+
+    const dagBraille = renderBrailleChart({
+      kind: "dag",
+      title: "Inference Pipeline",
+      data: [],
+      graph: {
+        nodes: [
+          { id: "ingest", label: "Ingest" },
+          { id: "embed", label: "Embed" },
+          { id: "serve", label: "Serve" }
+        ],
+        links: [
+          { source: "ingest", target: "embed" },
+          { source: "embed", target: "serve" }
+        ]
+      },
+      series: [{ mark: "dag", key: "value" }]
+    });
+    expect(dagBraille).toContain("DAG: 3 nodes · 2 edges · 3 stages · Acyclic");
+    expect(/[\u2801-\u28ff]/.test(dagBraille)).toBe(true);
+
+    const samples = [
+      { label: 1, score: 0.95 },
+      { label: 1, score: 0.82 },
+      { label: 0, score: 0.45 },
+      { label: 0, score: 0.12 }
+    ];
+    const rocBraille = renderBrailleChart({
+      kind: "rocPr",
+      title: "Classifier Curves",
+      data: samples,
+      x: { field: "label" },
+      series: [{ mark: "rocPr", key: "score", categoryKey: "label" }]
+    });
+    expect(rocBraille).toContain("ROC AUC: 1.000");
+    expect(/[\u2801-\u28ff]/.test(rocBraille)).toBe(true);
+
+    const calBraille = renderBrailleChart({
+      kind: "calibration",
+      title: "Reliability Curve",
+      calibrationBins: 5,
+      data: samples,
+      x: { field: "label" },
+      series: [{ mark: "calibration", key: "score", categoryKey: "label" }]
+    });
+    expect(calBraille).toContain("Calibration: ECE=");
+    expect(/[\u2801-\u28ff]/.test(calBraille)).toBe(true);
+
+    const cmBraille = renderBrailleChart({
+      kind: "confusionMatrix",
+      title: "Triage Matrix",
+      classLabels: ["Ok", "Alert"],
+      data: [
+        { actual: "Ok", predicted: "Ok", count: 42 },
+        { actual: "Ok", predicted: "Alert", count: 3 },
+        { actual: "Alert", predicted: "Ok", count: 2 },
+        { actual: "Alert", predicted: "Alert", count: 33 }
+      ],
+      x: { field: "actual" },
+      series: [{ mark: "confusionMatrix", key: "count", yField: "predicted" }]
+    });
+    expect(cmBraille).toContain("Confusion Matrix (2×2):");
+    expect(/[\u2801-\u28ff]/.test(cmBraille)).toBe(true);
+  });
 });

@@ -2,6 +2,9 @@ export type GeoProjectionType =
   | "equirectangular"
   | "mercator"
   | "naturalEarth"
+  | "naturalEarth1"
+  | "equalEarth"
+  | "albersUsa"
   | "orthographic";
 
 export type GeoPosition = readonly [number, number]; // [longitude, latitude]
@@ -81,7 +84,7 @@ function rawProject(
     const y = Math.log(Math.tan(Math.PI / 4 + phi / 2));
     return [lambda, -y];
   }
-  if (type === "naturalEarth") {
+  if (type === "naturalEarth" || type === "naturalEarth1") {
     const phi2 = phi * phi;
     const phi4 = phi2 * phi2;
     const l =
@@ -94,6 +97,37 @@ function rawProject(
       (1.007226 +
         phi2 * (0.015085 + phi4 * (-0.044475 + 0.028874 * phi2 - 0.005916 * phi4)));
     return [lambda * l, -d];
+  }
+  if (type === "equalEarth") {
+    // Savric, Patterson, Jenny (2018) Equal Earth polynomial projection
+    const A1 = 1.340264;
+    const A2 = -0.081106;
+    const A3 = 0.000893;
+    const A4 = 0.003796;
+    const M = Math.sqrt(3) / 2;
+    const sinTheta = Math.max(-1, Math.min(1, M * Math.sin(phi)));
+    const theta = Math.asin(sinTheta);
+    const t2 = theta * theta;
+    const t6 = t2 * t2 * t2;
+    const denom = 3 * (A1 + 3 * A2 * t2 + t6 * (7 * A3 + 9 * A4 * t2));
+    const x = (2 * Math.sqrt(3) * lambda * Math.cos(theta)) / denom;
+    const y = theta * (A1 + A2 * t2 + t6 * (A3 + A4 * t2));
+    return [x, -y];
+  }
+  if (type === "albersUsa") {
+    // Albers conic equal-area centered on CONUS (29.5N, 45.5N, lon0 = -96W)
+    const lon0 = (centerLon !== 0 ? centerLon : -96) * DEG2RAD;
+    const phi1 = 29.5 * DEG2RAD;
+    const phi2 = 45.5 * DEG2RAD;
+    const phiRef = (centerLat !== 0 ? centerLat : 37.5) * DEG2RAD;
+    const n = 0.5 * (Math.sin(phi1) + Math.sin(phi2));
+    const c = Math.cos(phi1) * Math.cos(phi1) + 2 * n * Math.sin(phi1);
+    const rho0 = Math.sqrt(Math.max(0, c - 2 * n * Math.sin(phiRef))) / n;
+    const rho = Math.sqrt(Math.max(0, c - 2 * n * Math.sin(phi))) / n;
+    const theta = n * (lonDeg * DEG2RAD - lon0);
+    const x = rho * Math.sin(theta);
+    const y = rho0 - rho * Math.cos(theta);
+    return [x, -y];
   }
   // orthographic
   const cosC =
@@ -675,4 +709,153 @@ export function spiderfyGeoMarkers<T = Record<string, unknown>>(
   }
 
   return out;
+}
+
+/* ============================================================================
+ * Wave 52: Zero-DOM TopoJSON Quantized Arc Decoder & Mesh Stitcher
+ * ========================================================================== */
+export interface TopoJsonTransform {
+  readonly scale: readonly [number, number];
+  readonly translate: readonly [number, number];
+}
+
+export type TopoJsonGeometryObject<TProps = Record<string, unknown>> =
+  | {
+      readonly type: "Point";
+      readonly id?: string | number;
+      readonly properties?: TProps;
+      readonly coordinates: readonly [number, number];
+    }
+  | {
+      readonly type: "LineString";
+      readonly id?: string | number;
+      readonly properties?: TProps;
+      readonly arcs: readonly number[];
+    }
+  | {
+      readonly type: "MultiLineString";
+      readonly id?: string | number;
+      readonly properties?: TProps;
+      readonly arcs: readonly (readonly number[])[];
+    }
+  | {
+      readonly type: "Polygon";
+      readonly id?: string | number;
+      readonly properties?: TProps;
+      readonly arcs: readonly (readonly number[])[];
+    }
+  | {
+      readonly type: "MultiPolygon";
+      readonly id?: string | number;
+      readonly properties?: TProps;
+      readonly arcs: readonly (readonly (readonly number[])[])[];
+    }
+  | {
+      readonly type: "GeometryCollection";
+      readonly geometries: readonly TopoJsonGeometryObject<TProps>[];
+    };
+
+export interface TopoJsonTopology<TProps = Record<string, unknown>> {
+  readonly type: "Topology";
+  readonly transform?: TopoJsonTransform;
+  readonly arcs: readonly (readonly (readonly [number, number])[])[];
+  readonly objects: Readonly<Record<string, TopoJsonGeometryObject<TProps>>>;
+}
+
+export function decodeTopoJson<TProps = Record<string, unknown>>(
+  topology: TopoJsonTopology<TProps>,
+  objectName?: string
+): GeoFeatureCollection<TProps> {
+  const objectKeys = Object.keys(topology.objects ?? {});
+  const key = objectName ?? objectKeys[0];
+  if (!key || !topology.objects[key]) {
+    return { type: "FeatureCollection", features: [] };
+  }
+
+  const tf = topology.transform;
+  const decodedArcs: GeoPosition[][] = (topology.arcs ?? []).map((arc) => {
+    let x = 0;
+    let y = 0;
+    const out: GeoPosition[] = [];
+    for (let i = 0; i < arc.length; i++) {
+      const pt = arc[i]!;
+      if (tf) {
+        x += pt[0];
+        y += pt[1];
+        out.push([x * tf.scale[0] + tf.translate[0], y * tf.scale[1] + tf.translate[1]]);
+      } else {
+        out.push([pt[0], pt[1]]);
+      }
+    }
+    return out;
+  });
+
+  const stitchArcs = (arcIndices: readonly number[]): GeoPosition[] => {
+    const coords: GeoPosition[] = [];
+    for (const idx of arcIndices) {
+      const reversed = idx < 0;
+      const realIdx = reversed ? ~idx : idx;
+      const raw = decodedArcs[realIdx];
+      if (!raw || raw.length === 0) continue;
+      const pts = reversed ? [...raw].reverse() : raw;
+      for (let i = 0; i < pts.length; i++) {
+        if (i === 0 && coords.length > 0) {
+          const prev = coords[coords.length - 1]!;
+          const cur = pts[0]!;
+          if (Math.abs(prev[0] - cur[0]) < 1e-9 && Math.abs(prev[1] - cur[1]) < 1e-9) {
+            continue;
+          }
+        }
+        coords.push(pts[i]!);
+      }
+    }
+    return coords;
+  };
+
+  const features: GeoFeature<TProps>[] = [];
+
+  const convertGeom = (obj: TopoJsonGeometryObject<TProps>): void => {
+    if (obj.type === "GeometryCollection") {
+      for (const child of obj.geometries) convertGeom(child);
+      return;
+    }
+
+    let geometry: GeoGeometry | null = null;
+    if (obj.type === "Point") {
+      const [rx, ry] = obj.coordinates;
+      const coords: GeoPosition = tf
+        ? [rx * tf.scale[0] + tf.translate[0], ry * tf.scale[1] + tf.translate[1]]
+        : [rx, ry];
+      geometry = { type: "Point", coordinates: coords };
+    } else if (obj.type === "LineString") {
+      geometry = { type: "LineString", coordinates: stitchArcs(obj.arcs) };
+    } else if (obj.type === "MultiLineString") {
+      geometry = {
+        type: "MultiLineString",
+        coordinates: obj.arcs.map((ring) => stitchArcs(ring))
+      };
+    } else if (obj.type === "Polygon") {
+      geometry = {
+        type: "Polygon",
+        coordinates: obj.arcs.map((ring) => stitchArcs(ring))
+      };
+    } else if (obj.type === "MultiPolygon") {
+      geometry = {
+        type: "MultiPolygon",
+        coordinates: obj.arcs.map((poly) => poly.map((ring) => stitchArcs(ring)))
+      };
+    }
+
+    if (geometry) {
+      features.push({
+        type: "Feature",
+        ...(obj.id !== undefined ? { id: obj.id } : {}),
+        ...(obj.properties !== undefined ? { properties: obj.properties } : {}),
+        geometry
+      });
+    }
+  };
+
+  convertGeom(topology.objects[key]!);
+  return { type: "FeatureCollection", features };
 }

@@ -1,6 +1,8 @@
 import {
   WORLD_REGIONS_GEOJSON,
   chordLayout,
+  computeCalibrationBins,
+  computeConfusionMatrixSummary,
   computeContourIsolines,
   computeForceGraph3DLayout,
   computeForceGraphLayout,
@@ -8,12 +10,14 @@ import {
   computeOrgChartLayout,
   computePackedBubblesLayout,
   computeRegressionCurve,
+  computeRocPrMetrics,
   computeStreamgraphStacks,
   computeStreamlineTrails,
   computeVennLayout,
   computeWordCloudLayout,
   create3DProjector,
   createGeoProjection,
+  decodeTopoJson,
   flattenGanttTasks,
   formatValue,
   geoCentroid,
@@ -30,8 +34,11 @@ import {
   projectGlobePoint,
   sankeyLayout,
   stackLayout,
+  sugiyamaDagLayout,
   treeLayout,
-  treemapLayout
+  treemapLayout,
+  type BinaryClassificationSample,
+  type ConfusionCellInput
 } from "@glimmercn/primitives";
 import { humanizeKey, type AxisEncoding, type ChartSpec, type SeriesEncoding } from "@glimmercn/digest";
 
@@ -939,12 +946,14 @@ export function renderBrailleChart<T = Record<string, unknown>>(
     ].join("\n");
   }
 
-  // Highcharts Maps (Geo polygons + points/flows)
+  // Highcharts Maps (Geo polygons + TopoJSON + points/flows)
   if (spec.kind === "map") {
     const features =
       spec.geoFeatures && spec.geoFeatures.length > 0
         ? spec.geoFeatures
-        : WORLD_REGIONS_GEOJSON.features;
+        : spec.topology
+          ? decodeTopoJson(spec.topology, spec.topologyObject).features
+          : WORLD_REGIONS_GEOJSON.features;
     const projection = createGeoProjection(features, w, h, {
       type: spec.projection ?? "naturalEarth",
       padding: 2
@@ -3452,6 +3461,225 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    Cycle Plot: ${cycles.length} cycles (${cycles.slice(0, 6).join(" · ")})`
+    ].join("\n");
+  }
+
+  // Wave 58: Sugiyama Layered DAG / Execution Graph
+  if (spec.kind === "dag") {
+    const nodes = spec.graph?.nodes ?? [];
+    const links = spec.graph?.links ?? [];
+    const orientation = spec.dagOrientation ?? "horizontal";
+    const layout = sugiyamaDagLayout(nodes, links, w, h, {
+      orientation,
+      nodeWidth: Math.max(4, Math.min(12, Math.floor(w / Math.max(3, nodes.length)))),
+      nodeHeight: Math.max(3, Math.min(6, Math.floor(h / 5)))
+    });
+    for (const edge of layout.edges) {
+      const mx = (edge.x1 + edge.x2) / 2;
+      const my = (edge.y1 + edge.y2) / 2;
+      if (orientation === "horizontal") {
+        canvas.drawLine(edge.x1, edge.y1, mx, edge.y1);
+        canvas.drawLine(mx, edge.y1, mx, edge.y2);
+        canvas.drawLine(mx, edge.y2, edge.x2, edge.y2);
+      } else {
+        canvas.drawLine(edge.x1, edge.y1, edge.x1, my);
+        canvas.drawLine(edge.x1, my, edge.x2, my);
+        canvas.drawLine(edge.x2, my, edge.x2, edge.y2);
+      }
+    }
+    for (const nd of layout.nodes) {
+      const hw = Math.max(1.5, nd.width / 2);
+      const hh = Math.max(1.5, nd.height / 2);
+      canvas.strokeRect(nd.x - hw, nd.y - hh, nd.x + hw, nd.y + hh);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    DAG: ${layout.topology.nodeCount} nodes · ${layout.topology.edgeCount} edges · ${layout.layerCount} stages · ${layout.topology.isDag ? "Acyclic" : "Cycle-broken"}`
+    ].join("\n");
+  }
+
+  // Wave 65: ML Classifier Evaluation — ROC & Precision-Recall Curves
+  if (spec.kind === "rocPr") {
+    const s0 = spec.series[0];
+    const labelKey = s0?.categoryKey ?? spec.x?.field ?? "label";
+    const scoreKey = s0?.key ?? "score";
+    const samples: BinaryClassificationSample[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i] as Record<string, unknown>;
+      const score = readNum(spec.data[i]!, scoreKey, i);
+      if (score === null) continue;
+      const rawLbl = row[labelKey];
+      const lbl = rawLbl === true || rawLbl === 1 || rawLbl === "1" || Number(rawLbl) > 0 ? 1 : 0;
+      samples.push({ label: lbl, score });
+    }
+    const metrics = computeRocPrMetrics(samples);
+    const mode = spec.rocMode ?? "both";
+
+    const drawPane = (
+      x0: number,
+      x1: number,
+      pts: readonly { readonly x: number; readonly y: number }[],
+      diag: boolean
+    ) => {
+      const pw = Math.max(2, x1 - x0);
+      const ph = Math.max(2, h - 4);
+      if (diag) {
+        canvas.drawLine(x0, h - 2, x1, 2);
+      } else {
+        const baseRate =
+          samples.length > 0 ? metrics.positiveCount / Math.max(1, samples.length) : 0.5;
+        const baseY = h - 2 - baseRate * ph;
+        canvas.drawLine(x0, baseY, x1, baseY);
+      }
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        canvas.drawLine(
+          x0 + a.x * pw,
+          h - 2 - a.y * ph,
+          x0 + b.x * pw,
+          h - 2 - b.y * ph
+        );
+      }
+    };
+
+    if (mode === "both") {
+      const mid = Math.floor(w / 2);
+      drawPane(
+        2,
+        mid - 2,
+        metrics.rocCurve.map((p) => ({ x: p.fpr, y: p.tpr })),
+        true
+      );
+      canvas.drawLine(mid, 1, mid, h - 1);
+      drawPane(
+        mid + 2,
+        w - 2,
+        metrics.prCurve.map((p) => ({ x: p.recall, y: p.precision })),
+        false
+      );
+    } else if (mode === "roc") {
+      drawPane(
+        2,
+        w - 2,
+        metrics.rocCurve.map((p) => ({ x: p.fpr, y: p.tpr })),
+        true
+      );
+    } else {
+      drawPane(
+        2,
+        w - 2,
+        metrics.prCurve.map((p) => ({ x: p.recall, y: p.precision })),
+        false
+      );
+    }
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ROC AUC: ${metrics.rocAuc.toFixed(3)} · PR AUC: ${metrics.prAuc.toFixed(3)} · Best F1: ${metrics.bestF1.toFixed(3)} @ t=${metrics.bestThreshold.toFixed(2)}`
+    ].join("\n");
+  }
+
+  // Wave 65: ML Probability Calibration / Reliability Diagram
+  if (spec.kind === "calibration") {
+    const s0 = spec.series[0];
+    const labelKey = s0?.categoryKey ?? spec.x?.field ?? "label";
+    const scoreKey = s0?.key ?? "score";
+    const samples: BinaryClassificationSample[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i] as Record<string, unknown>;
+      const score = readNum(spec.data[i]!, scoreKey, i);
+      if (score === null) continue;
+      const rawLbl = row[labelKey];
+      const lbl = rawLbl === true || rawLbl === 1 || rawLbl === "1" || Number(rawLbl) > 0 ? 1 : 0;
+      samples.push({ label: lbl, score });
+    }
+    const cal = computeCalibrationBins(samples, spec.calibrationBins ?? 10);
+    const pw = Math.max(2, w - 4);
+    const ph = Math.max(2, h - 4);
+    // Ideal diagonal y = x
+    canvas.drawLine(2, h - 2, w - 2, 2);
+    const pts = cal.nonEmptyBins.map((b) => ({
+      px: 2 + b.meanPredicted * pw,
+      py: h - 2 - b.empiricalRate * ph
+    }));
+    for (let i = 0; i < pts.length - 1; i++) {
+      canvas.drawLine(pts[i]!.px, pts[i]!.py, pts[i + 1]!.px, pts[i + 1]!.py);
+    }
+    for (const p of pts) {
+      canvas.fillRect(p.px - 1, p.py - 1, p.px + 1, p.py + 1);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Calibration: ECE=${cal.ece.toFixed(3)} · Brier=${cal.brierScore.toFixed(3)} · Bins=${cal.bins.length} (N=${cal.sampleCount})`
+    ].join("\n");
+  }
+
+  // Wave 65: Multi-Class Confusion Matrix
+  if (spec.kind === "confusionMatrix") {
+    const s0 = spec.series[0];
+    const actualKey = spec.x?.field ?? "actual";
+    const predictedKey = s0?.yField ?? s0?.categoryKey ?? "predicted";
+    const countKey = s0?.key ?? "count";
+    const cellInputs: ConfusionCellInput[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i] as Record<string, unknown>;
+      const cnt = readNum(spec.data[i]!, countKey, i);
+      if (cnt === null) continue;
+      cellInputs.push({
+        actual: String(row[actualKey] ?? ""),
+        predicted: String(row[predictedKey] ?? ""),
+        count: cnt
+      });
+    }
+    const summary = computeConfusionMatrixSummary(cellInputs, spec.classLabels);
+    const k = Math.max(1, summary.labels.length);
+    const cellW = (w - 4) / k;
+    const cellH = (h - 4) / k;
+    const maxCount = Math.max(1, ...summary.cells.map((c) => c.count));
+    const norm = spec.confusionNormalize ?? "row";
+    for (const cell of summary.cells) {
+      const rIdx = summary.labels.indexOf(cell.actual);
+      const cIdx = summary.labels.indexOf(cell.predicted);
+      if (rIdx < 0 || cIdx < 0) continue;
+      const x0 = 2 + cIdx * cellW;
+      const y0 = 2 + rIdx * cellH;
+      const x1 = x0 + cellW - 1;
+      const y1 = y0 + cellH - 1;
+      canvas.strokeRect(x0, y0, x1, y1);
+      const intensity =
+        norm === "row"
+          ? cell.rowShare
+          : norm === "total"
+            ? cell.totalShare
+            : cell.count / maxCount;
+      if (intensity >= 0.65) {
+        canvas.fillRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 1);
+      } else if (intensity >= 0.25) {
+        canvas.fillRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 2);
+      } else if (intensity > 0.03) {
+        canvas.fillRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 3);
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Confusion Matrix (${summary.labels.length}×${summary.labels.length}): Accuracy=${(summary.accuracy * 100).toFixed(1)}% · Macro-F1=${summary.macroF1.toFixed(3)} · N=${summary.total}`
     ].join("\n");
   }
 

@@ -1,22 +1,31 @@
 import {
+  computeCalibrationBins,
+  computeConfusionMatrixSummary,
+  computeGraphTopologyDigest,
+  computeRocPrMetrics,
   contrastRatio,
+  decodeTopoJson,
   downsampleLttb,
   formatValue,
   hierarchy,
   isFiniteNumber,
   summarizeSeries,
+  type BinaryClassificationSample,
+  type ConfusionCellInput,
   type CurveType,
+  type DagNodeInput,
   type GanttTaskInput,
   type GeoColorAxisScale,
   type GeoFeature,
   type GeoProjectionType,
   type GraphLinkInput,
-  type GraphNodeInput,
+  type GraphTopologyDigest,
   type OrgNodeInput,
   type RegressionModelType,
   type SankeyInput,
   type StackOffsetMode,
   type TilemapShape,
+  type TopoJsonTopology,
   type TrendDirection,
   type ValueFormatPreset,
   type VennSetInput
@@ -149,7 +158,11 @@ export type ChartKind =
   | "gradeGauge"
   | "map3d"
   | "polygons3d"
-  | "graph3d";
+  | "graph3d"
+  | "dag"
+  | "rocPr"
+  | "calibration"
+  | "confusionMatrix";
 
 export type MarkType =
   | "line"
@@ -271,7 +284,11 @@ export type MarkType =
   | "gradeGauge"
   | "map3d"
   | "polygons3d"
-  | "graph3d";
+  | "graph3d"
+  | "dag"
+  | "rocPr"
+  | "calibration"
+  | "confusionMatrix";
 
 export type ScaleKind =
   | "linear"
@@ -364,7 +381,7 @@ export interface DigestOptions {
 }
 
 export interface GraphSpecInput {
-  readonly nodes: readonly GraphNodeInput[];
+  readonly nodes: readonly DagNodeInput[];
   readonly links: readonly GraphLinkInput[];
 }
 
@@ -411,6 +428,8 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly ganttViewMode?: "tree" | "resource";
   readonly showNavigator?: boolean;
   readonly geoFeatures?: readonly GeoFeature[];
+  readonly topology?: TopoJsonTopology;
+  readonly topologyObject?: string;
   readonly projection?: GeoProjectionType;
   readonly clusterMarkers?: boolean;
   readonly colorAxisScale?: GeoColorAxisScale;
@@ -458,6 +477,11 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly liquidShape?: "circle" | "rect" | "diamond";
   readonly gradeBands?: readonly GradeBandSpec[];
   readonly polygons3d?: readonly Polygon3DSpec[];
+  readonly dagOrientation?: "horizontal" | "vertical";
+  readonly rocMode?: "roc" | "pr" | "both";
+  readonly calibrationBins?: number;
+  readonly confusionNormalize?: "none" | "row" | "total";
+  readonly classLabels?: readonly string[];
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -540,6 +564,17 @@ export interface SeriesDigest {
 
 export type ChartStatus = "ready" | "empty" | "single-datum" | "degraded";
 
+export interface MlEvaluationDigest {
+  readonly rocAuc?: number;
+  readonly prAuc?: number;
+  readonly bestThreshold?: number;
+  readonly bestF1?: number;
+  readonly brierScore?: number;
+  readonly ece?: number;
+  readonly accuracy?: number;
+  readonly macroF1?: number;
+}
+
 export interface ChartDigest {
   readonly schemaVersion: "1.0";
   readonly chartId: string;
@@ -553,6 +588,8 @@ export interface ChartDigest {
     readonly right?: readonly [number, number];
   };
   readonly series: readonly SeriesDigest[];
+  readonly topology?: GraphTopologyDigest;
+  readonly mlMetrics?: MlEvaluationDigest;
   readonly diagnostics: readonly DiagnosticIssue[];
 }
 
@@ -839,7 +876,11 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "gradeGauge",
     "map3d",
     "polygons3d",
-    "graph3d"
+    "graph3d",
+    "dag",
+    "rocPr",
+    "calibration",
+    "confusionMatrix"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -862,6 +903,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
   const hasVenn = Boolean(spec.vennSets && spec.vennSets.length > 0);
   const hasGantt = Boolean(spec.ganttTasks && spec.ganttTasks.length > 0);
   const hasGeo = Boolean(spec.geoFeatures && spec.geoFeatures.length > 0);
+  const hasTopoJson = Boolean(spec.topology && spec.topology.type === "Topology");
   const hasGlobeFlights = Boolean(spec.globeFlights && spec.globeFlights.length > 0);
   const hasPolygons3d = Boolean(spec.polygons3d && spec.polygons3d.length > 0);
   const hasStructuredPayload =
@@ -873,6 +915,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
     hasVenn ||
     hasGantt ||
     hasGeo ||
+    hasTopoJson ||
     hasGlobeFlights ||
     hasPolygons3d ||
     spec.kind === "globe3d" ||
@@ -1247,7 +1290,9 @@ export function computeChartDigest<T = Record<string, unknown>>(
               ? "cartesianGraph"
               : spec.kind === "graph3d"
                 ? "graph3d"
-                : "network";
+                : spec.kind === "dag"
+                  ? "dag"
+                  : "network";
       effectiveSeries = [{ id: "graph-degree", mark: gMark, key: "value", label: "Node Weight" }];
     }
   } else if (effectiveRows.length === 0 && spec.orgRoot) {
@@ -1282,8 +1327,14 @@ export function computeChartDigest<T = Record<string, unknown>>(
     if (effectiveSeries.length === 0) {
       effectiveSeries = [{ id: "gantt-duration", mark: "gantt", key: "durationDays", label: "Duration (days)" }];
     }
-  } else if (effectiveRows.length === 0 && spec.geoFeatures) {
-    effectiveRows = spec.geoFeatures.map((f, idx) => ({
+  } else if (effectiveRows.length === 0 && (spec.geoFeatures || spec.topology)) {
+    const resolvedGeo =
+      spec.geoFeatures && spec.geoFeatures.length > 0
+        ? spec.geoFeatures
+        : spec.topology
+          ? decodeTopoJson(spec.topology, spec.topologyObject).features
+          : [];
+    effectiveRows = resolvedGeo.map((f, idx) => ({
       name: String(f.properties?.name ?? f.properties?.code ?? f.id ?? `Region ${idx + 1}`),
       value: Number(f.properties?.value ?? 1)
     }));
@@ -1459,6 +1510,71 @@ export function computeChartDigest<T = Record<string, unknown>>(
       : {})
   };
 
+  const topology: GraphTopologyDigest | undefined = spec.graph
+    ? computeGraphTopologyDigest(spec.graph.nodes, spec.graph.links)
+    : undefined;
+
+  let mlMetrics: MlEvaluationDigest | undefined;
+  if (spec.kind === "rocPr" && effectiveRows.length > 0) {
+    const scoreKey = typeof effectiveSeries[0]?.key === "string" ? effectiveSeries[0].key : "score";
+    const labelKey = effectiveSeries[0]?.categoryKey ?? spec.x?.field ?? "label";
+    const samples: BinaryClassificationSample[] = [];
+    for (const r of effectiveRows) {
+      const sc = r[scoreKey];
+      const lb = r[labelKey];
+      if (isFiniteNumber(sc) && (typeof lb === "number" || typeof lb === "boolean")) {
+        samples.push({ label: lb, score: sc });
+      }
+    }
+    if (samples.length > 0) {
+      const roc = computeRocPrMetrics(samples);
+      mlMetrics = {
+        rocAuc: roc.rocAuc,
+        prAuc: roc.prAuc,
+        bestThreshold: roc.bestThreshold,
+        bestF1: roc.bestF1
+      };
+    }
+  } else if (spec.kind === "calibration" && effectiveRows.length > 0) {
+    const scoreKey = typeof effectiveSeries[0]?.key === "string" ? effectiveSeries[0].key : "score";
+    const labelKey = effectiveSeries[0]?.categoryKey ?? spec.x?.field ?? "label";
+    const samples: BinaryClassificationSample[] = [];
+    for (const r of effectiveRows) {
+      const sc = r[scoreKey];
+      const lb = r[labelKey];
+      if (isFiniteNumber(sc) && (typeof lb === "number" || typeof lb === "boolean")) {
+        samples.push({ label: lb, score: sc });
+      }
+    }
+    if (samples.length > 0) {
+      const cal = computeCalibrationBins(samples, spec.calibrationBins ?? 10);
+      mlMetrics = {
+        brierScore: cal.brierScore,
+        ece: cal.ece
+      };
+    }
+  } else if (spec.kind === "confusionMatrix" && effectiveRows.length > 0) {
+    const actualKey = spec.x?.field ?? "actual";
+    const predKey = effectiveSeries[0]?.yField ?? effectiveSeries[0]?.categoryKey ?? "predicted";
+    const countKey = typeof effectiveSeries[0]?.key === "string" ? effectiveSeries[0].key : "count";
+    const cells: ConfusionCellInput[] = [];
+    for (const r of effectiveRows) {
+      const a = r[actualKey];
+      const p = r[predKey];
+      const c = r[countKey];
+      if (a !== undefined && p !== undefined && isFiniteNumber(c)) {
+        cells.push({ actual: String(a), predicted: String(p), count: c });
+      }
+    }
+    if (cells.length > 0) {
+      const cm = computeConfusionMatrixSummary(cells, spec.classLabels);
+      mlMetrics = {
+        accuracy: cm.accuracy,
+        macroF1: cm.macroF1
+      };
+    }
+  }
+
   // Build deterministic factual 1-2 sentence caption
   const titlePrefix = spec.title ? `${spec.title}: ` : "";
   let caption: string;
@@ -1468,6 +1584,19 @@ export function computeChartDigest<T = Record<string, unknown>>(
     caption = `${titlePrefix}Degraded ${spec.kind} chart (${firstErr?.message ?? "configuration error"}).`;
   } else if (status === "empty") {
     caption = `${titlePrefix}Empty ${spec.kind} chart with 0 data points.`;
+  } else if (spec.kind === "rocPr" && mlMetrics?.rocAuc !== undefined) {
+    caption =
+      `${titlePrefix}ROC / Precision-Recall evaluation (${effectiveRows.length} samples). ` +
+      `ROC-AUC ${mlMetrics.rocAuc.toFixed(3)}, PR-AUC ${(mlMetrics.prAuc ?? 0).toFixed(3)}, ` +
+      `optimal F1 ${(mlMetrics.bestF1 ?? 0).toFixed(3)} at threshold ${(mlMetrics.bestThreshold ?? 0.5).toFixed(2)}.`;
+  } else if (spec.kind === "calibration" && mlMetrics?.brierScore !== undefined) {
+    caption =
+      `${titlePrefix}Calibration reliability diagram (${effectiveRows.length} samples, ${spec.calibrationBins ?? 10} bins). ` +
+      `Brier score ${mlMetrics.brierScore.toFixed(4)}, ECE ${(mlMetrics.ece ?? 0).toFixed(4)}.`;
+  } else if (spec.kind === "confusionMatrix" && mlMetrics?.accuracy !== undefined) {
+    caption =
+      `${titlePrefix}Confusion matrix evaluation across ${effectiveRows.length} cells. ` +
+      `Accuracy ${(mlMetrics.accuracy * 100).toFixed(1)}%, macro-F1 ${(mlMetrics.macroF1 ?? 0).toFixed(3)}.`;
   } else {
     const primary = seriesDigests[0];
     const fmtPreset =
@@ -1488,10 +1617,14 @@ export function computeChartDigest<T = Record<string, unknown>>(
         seriesDigests.length > 1
           ? ` Includes ${seriesDigests.length} series (${seriesDigests.map((s) => s.label).join(", ")}).`
           : "";
+      const topoClause =
+        topology && spec.kind === "dag"
+          ? ` Topology: ${topology.nodeCount} nodes, ${topology.edgeCount} edges, ${topology.isDag ? "acyclic DAG" : "cyclic graph"}.`
+          : "";
       caption =
         `${titlePrefix}${humanizeKey(spec.kind)} chart${domainPhrase}. ` +
         `${primary.label} ranges from ${formatValue(primary.min.y, fmtPreset)} (${String(primary.min.x)}) ` +
-        `to ${formatValue(primary.max.y, fmtPreset)} (${String(primary.max.x)}), ending at ${formatValue(primary.last.y, fmtPreset)}${deltaStr}.${secondaryClause}`;
+        `to ${formatValue(primary.max.y, fmtPreset)} (${String(primary.max.x)}), ending at ${formatValue(primary.last.y, fmtPreset)}${deltaStr}.${secondaryClause}${topoClause}`;
     } else {
       caption = `${titlePrefix}${humanizeKey(spec.kind)} chart with ${effectiveRows.length} records.`;
     }
@@ -1507,6 +1640,8 @@ export function computeChartDigest<T = Record<string, unknown>>(
     xDomain,
     yDomain,
     series: seriesDigests,
+    ...(topology ? { topology } : {}),
+    ...(mlMetrics ? { mlMetrics } : {}),
     diagnostics
   };
 }
@@ -1533,6 +1668,28 @@ export function formatDigestMarkdown(digest: ChartDigest): string {
       const pctStr =
         s.deltaPct !== null ? `${s.deltaPct >= 0 ? "+" : ""}${s.deltaPct}%` : "—";
       lines.push(`| ${s.label} | \`${s.mark}\` | ${minStr} | ${maxStr} | ${meanStr} | ${pctStr} | ${s.trend} |`);
+    }
+  }
+
+  if (digest.topology) {
+    lines.push("");
+    lines.push(
+      `**Topology**: ${digest.topology.nodeCount} nodes · ${digest.topology.edgeCount} edges · ${digest.topology.componentCount} component(s) · \`isDag=${digest.topology.isDag}\``
+    );
+  }
+
+  if (digest.mlMetrics) {
+    const parts: string[] = [];
+    if (digest.mlMetrics.rocAuc !== undefined) parts.push(`ROC-AUC=${digest.mlMetrics.rocAuc}`);
+    if (digest.mlMetrics.prAuc !== undefined) parts.push(`PR-AUC=${digest.mlMetrics.prAuc}`);
+    if (digest.mlMetrics.bestF1 !== undefined) parts.push(`Best F1=${digest.mlMetrics.bestF1}`);
+    if (digest.mlMetrics.brierScore !== undefined) parts.push(`Brier=${digest.mlMetrics.brierScore}`);
+    if (digest.mlMetrics.ece !== undefined) parts.push(`ECE=${digest.mlMetrics.ece}`);
+    if (digest.mlMetrics.accuracy !== undefined) parts.push(`Accuracy=${digest.mlMetrics.accuracy}`);
+    if (digest.mlMetrics.macroF1 !== undefined) parts.push(`Macro-F1=${digest.mlMetrics.macroF1}`);
+    if (parts.length > 0) {
+      lines.push("");
+      lines.push(`**ML Metrics**: ${parts.join(" · ")}`);
     }
   }
 
@@ -1661,7 +1818,23 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "gradeGauge",
           "map3d",
           "polygons3d",
-          "graph3d"
+          "graph3d",
+          "dag",
+          "rocPr",
+          "calibration",
+          "confusionMatrix"
+        ]
+      },
+      projection: {
+        type: "string",
+        enum: [
+          "equirectangular",
+          "mercator",
+          "naturalEarth",
+          "naturalEarth1",
+          "equalEarth",
+          "albersUsa",
+          "orthographic"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -1997,7 +2170,10 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
         : "";
     const stepsProp =
       spec.colorAxisSteps !== undefined ? ` colorAxisSteps={${spec.colorAxisSteps}}` : "";
-    return `<MapChart data={data} features={geoFeatures}${modeProp}${projProp}${clusterProp}${scaleProp}${stepsProp}${titleProp}${heightProp} />`;
+    const geoProp = spec.topology
+      ? ` topology={topology}${spec.topologyObject ? ` topologyObject=${JSON.stringify(spec.topologyObject)}` : ""}`
+      : ` features={geoFeatures}`;
+    return `<MapChart data={data}${geoProp}${modeProp}${projProp}${clusterProp}${scaleProp}${stepsProp}${titleProp}${heightProp} />`;
   }
   if (spec.kind === "gantt") {
     const viewAttr = spec.ganttViewMode && spec.ganttViewMode !== "tree"
@@ -2193,6 +2369,36 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
   }
   if (spec.kind === "graph3d") {
     return `<Graph3DChart nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "dag") {
+    const orientAttr =
+      spec.dagOrientation && spec.dagOrientation !== "horizontal"
+        ? ` orientation=${JSON.stringify(spec.dagOrientation)}`
+        : "";
+    return `<DagChart nodes={graph.nodes} links={graph.links}${orientAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "rocPr") {
+    const labelField = spec.series[0]?.categoryKey ?? spec.x?.field ?? "label";
+    const scoreField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "score";
+    const modeAttr =
+      spec.rocMode && spec.rocMode !== "both" ? ` mode=${JSON.stringify(spec.rocMode)}` : "";
+    return `<RocPrChart data={data} labelField=${JSON.stringify(labelField)} scoreField=${JSON.stringify(scoreField)}${modeAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "calibration") {
+    const labelField = spec.series[0]?.categoryKey ?? spec.x?.field ?? "label";
+    const scoreField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "score";
+    const binsAttr = spec.calibrationBins ? ` bins={${spec.calibrationBins}}` : "";
+    return `<CalibrationChart data={data} labelField=${JSON.stringify(labelField)} scoreField=${JSON.stringify(scoreField)}${binsAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "confusionMatrix") {
+    const actualField = spec.x?.field ?? "actual";
+    const predictedField = spec.series[0]?.yField ?? spec.series[0]?.categoryKey ?? "predicted";
+    const countField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "count";
+    const normAttr =
+      spec.confusionNormalize && spec.confusionNormalize !== "row"
+        ? ` normalize=${JSON.stringify(spec.confusionNormalize)}`
+        : "";
+    return `<ConfusionMatrix data={data} actualField=${JSON.stringify(actualField)} predictedField=${JSON.stringify(predictedField)} countField=${JSON.stringify(countField)}${normAttr}${titleProp}${heightProp} />`;
   }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));

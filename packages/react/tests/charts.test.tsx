@@ -138,8 +138,16 @@ import {
   GradeGaugeChart,
   Map3DChart,
   Polygons3DChart,
-  Graph3DChart
+  Graph3DChart,
+  ChoroplethMap,
+  BubbleMap,
+  DagChart,
+  ExecutionGraph,
+  RocPrChart,
+  CalibrationChart,
+  ConfusionMatrix
 } from "@glimmercn/react";
+import type { TopoJsonTopology } from "@glimmercn/primitives";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
 afterEach(() => {
@@ -2586,6 +2594,223 @@ describe("@glimmercn/react", () => {
       expect(spec?.kind).toBe(c.expectedKind);
 
       const specView = render(<Chart spec={spec!} width={500} height={320} />);
+      expect(
+        specView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`),
+        `${c.expectedKind} via <Chart spec>`
+      ).not.toBeNull();
+      cleanup();
+    }
+  });
+
+  it("renders and round-trips TopoJSON ChoroplethMap/BubbleMap, DagChart, RocPrChart, CalibrationChart, and ConfusionMatrix", () => {
+    const sampleTopology: TopoJsonTopology = {
+      type: "Topology",
+      transform: { scale: [1, 1], translate: [-120, 25] },
+      arcs: [
+        [
+          [0, 20],
+          [25, 0],
+          [0, -15],
+          [-25, 0],
+          [0, 15]
+        ],
+        [
+          [25, 20],
+          [25, 0],
+          [0, -15],
+          [-25, 0],
+          [0, 15]
+        ]
+      ],
+      objects: {
+        regions: {
+          type: "GeometryCollection" as const,
+          geometries: [
+            { type: "Polygon" as const, id: "W", properties: { code: "W", name: "West" }, arcs: [[0]] },
+            { type: "Polygon" as const, id: "E", properties: { code: "E", name: "East" }, arcs: [[1]] }
+          ]
+        }
+      }
+    };
+
+    const classifierRows = [
+      { label: 1, score: 0.94 },
+      { label: 1, score: 0.86 },
+      { label: 0, score: 0.71 },
+      { label: 1, score: 0.64 },
+      { label: 0, score: 0.38 },
+      { label: 0, score: 0.19 },
+      { label: 0, score: 0.07 }
+    ];
+
+    const cases: readonly {
+      readonly expectedKind: string;
+      readonly element: React.ReactElement;
+      readonly checkDigest?: (digest: ChartDigest) => void;
+    }[] = [
+      {
+        expectedKind: "map",
+        element: (
+          <ChoroplethMap
+            title="TopoJSON Equal Earth Choropleth"
+            topology={sampleTopology}
+            topologyObject="regions"
+            projection="equalEarth"
+            joinBy="code"
+            valueField="rps"
+            data={[
+              { code: "W", rps: 140 },
+              { code: "E", rps: 260 }
+            ]}
+            width={560}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "map",
+        element: (
+          <BubbleMap
+            title="Albers USA Bubble Map"
+            topology={sampleTopology}
+            projection="albersUsa"
+            valueField="nodes"
+            data={[
+              { name: "West Hub", lon: -112, lat: 37, nodes: 64 },
+              { name: "East Hub", lon: -84, lat: 37, nodes: 96 }
+            ]}
+            width={560}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "dag",
+        element: (
+          <DagChart
+            title="ML Execution DAG"
+            orientation="horizontal"
+            nodes={[
+              { id: "ingest", label: "Ingest", status: "ok", durationMs: 32 },
+              { id: "embed", label: "Embed", status: "running", durationMs: 410 },
+              { id: "rank", label: "Ranker", status: "ok", durationMs: 120 }
+            ]}
+            links={[
+              { source: "ingest", target: "embed" },
+              { source: "embed", target: "rank" }
+            ]}
+            width={620}
+            height={320}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.topology?.nodeCount).toBe(3);
+          expect(d.topology?.edgeCount).toBe(2);
+          expect(d.topology?.isDag).toBe(true);
+        }
+      },
+      {
+        expectedKind: "dag",
+        element: (
+          <ExecutionGraph
+            title="Vertical Feedback Graph"
+            orientation="vertical"
+            nodes={[
+              { id: "plan", label: "Plan" },
+              { id: "verify", label: "Verify" }
+            ]}
+            links={[
+              { source: "plan", target: "verify" },
+              { source: "verify", target: "plan" }
+            ]}
+            width={480}
+            height={320}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.topology?.isDag).toBe(false);
+        }
+      },
+      {
+        expectedKind: "rocPr",
+        element: (
+          <RocPrChart
+            title="Classifier ROC & PR"
+            data={classifierRows}
+            labelField="label"
+            scoreField="score"
+            mode="both"
+            width={640}
+            height={340}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.mlMetrics?.rocAuc).toBeGreaterThan(0.8);
+          expect(d.mlMetrics?.prAuc).toBeGreaterThan(0.75);
+        }
+      },
+      {
+        expectedKind: "calibration",
+        element: (
+          <CalibrationChart
+            title="Reliability Diagram"
+            data={classifierRows}
+            labelField="label"
+            scoreField="score"
+            bins={5}
+            width={560}
+            height={340}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.mlMetrics?.brierScore).toBeDefined();
+          expect(d.mlMetrics?.ece).toBeDefined();
+        }
+      },
+      {
+        expectedKind: "confusionMatrix",
+        element: (
+          <ConfusionMatrix
+            title="Multi-Class Confusion Matrix"
+            data={[
+              { actual: "Benign", predicted: "Benign", count: 82 },
+              { actual: "Benign", predicted: "Fraud", count: 4 },
+              { actual: "Fraud", predicted: "Benign", count: 3 },
+              { actual: "Fraud", predicted: "Fraud", count: 41 }
+            ]}
+            classLabels={["Benign", "Fraud"]}
+            normalize="row"
+            width={520}
+            height={360}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.mlMetrics?.accuracy).toBeGreaterThan(0.9);
+          expect(d.mlMetrics?.macroF1).toBeGreaterThan(0.9);
+        }
+      }
+    ];
+
+    for (const c of cases) {
+      const directView = render(c.element);
+      const rootEl = directView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`);
+      expect(rootEl, `${c.expectedKind} direct root`).not.toBeNull();
+      expect(
+        directView.container.querySelectorAll("[data-glimmer-role='datum']").length,
+        `${c.expectedKind} datum count`
+      ).toBeGreaterThan(0);
+
+      const digest = extractDigestFromElement(rootEl!) as ChartDigest;
+      expect(digest.kind).toBe(c.expectedKind);
+      expect(digest.status).toBe("ready");
+      c.checkDigest?.(digest);
+      cleanup();
+
+      const spec = extractChartSpec(c.element);
+      expect(spec, `${c.expectedKind} extracted spec`).not.toBeNull();
+      expect(spec?.kind).toBe(c.expectedKind);
+
+      const specView = render(<Chart spec={spec!} width={540} height={320} />);
       expect(
         specView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`),
         `${c.expectedKind} via <Chart spec>`

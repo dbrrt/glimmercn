@@ -14,6 +14,7 @@ export * from "./gantt/GanttChart.js";
 export * from "./echarts/ECharts2DCharts.js";
 export * from "./echarts/ECharts3DCharts.js";
 export * from "./echarts/EChartsCustomCharts.js";
+export * from "./ml/MlAndDagCharts.js";
 export * from "./dashboard/DashboardComponents.js";
 export * from "./dashboard/DashboardProvider.js";
 export * from "./export/exportChart.js";

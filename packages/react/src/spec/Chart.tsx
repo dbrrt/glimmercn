@@ -107,6 +107,8 @@ import {
   StockChart
 } from "../stock/StockCharts.js";
 import {
+  BubbleMap,
+  ChoroplethMap,
   MapChart,
   MapLineChart,
   MapMarkerChart,
@@ -159,6 +161,14 @@ import {
   SpeedometerGaugeChart,
   StageChart
 } from "../echarts/EChartsCustomCharts.js";
+import {
+  CalibrationChart,
+  ConfusionMatrix,
+  ConfusionMatrixChart,
+  DagChart,
+  ExecutionGraph,
+  RocPrChart
+} from "../ml/MlAndDagCharts.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -675,6 +685,18 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "graph3d") {
     return <Graph3DChart _specOverride={overrideSpec} {...sizeProps} />;
   }
+  if (spec.kind === "dag") {
+    return <DagChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "rocPr") {
+    return <RocPrChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "calibration") {
+    return <CalibrationChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "confusionMatrix") {
+    return <ConfusionMatrix data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
 
   return (
     <BaseCartesianChart
@@ -1054,7 +1076,9 @@ export function extractChartSpec(
     element.type === MapChart ||
     element.type === MapShapeChart ||
     element.type === MapLineChart ||
-    element.type === MapMarkerChart
+    element.type === MapMarkerChart ||
+    element.type === ChoroplethMap ||
+    element.type === BubbleMap
   ) {
     const mapCoordKeys = new Set([
       "lon",
@@ -1111,7 +1135,9 @@ export function extractChartSpec(
           ? "mapline"
           : element.type === MapMarkerChart
             ? "mappoint"
-            : "choropleth";
+            : element.type === BubbleMap
+              ? "mapbubble"
+              : "choropleth";
     return {
       ...(id ? { id } : {}),
       kind: "map",
@@ -1120,6 +1146,10 @@ export function extractChartSpec(
       ...(Array.isArray(p.features)
         ? { geoFeatures: p.features as ChartSpec["geoFeatures"] }
         : {}),
+      ...(typeof p.topology === "object" && p.topology !== null
+        ? { topology: p.topology as ChartSpec["topology"] }
+        : {}),
+      ...(typeof p.topologyObject === "string" ? { topologyObject: p.topologyObject } : {}),
       ...(typeof p.projection === "string"
         ? { projection: p.projection as ChartSpec["projection"] }
         : {}),
@@ -2194,6 +2224,98 @@ export function extractChartSpec(
       data: [],
       graph: { nodes, links } as ChartSpec["graph"],
       series: [{ id: "value", mark: "graph3d", key: "value" }]
+    };
+  }
+
+  if (element.type === DagChart || element.type === ExecutionGraph) {
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    const links = Array.isArray(p.links) ? p.links : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "dag",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(p.orientation === "horizontal" || p.orientation === "vertical"
+        ? { dagOrientation: p.orientation }
+        : {}),
+      data: [],
+      graph: { nodes, links } as ChartSpec["graph"],
+      series: [{ id: "value", mark: "dag", key: "value", label: "Stage Weight" }]
+    };
+  }
+
+  if (element.type === RocPrChart) {
+    const labelField = typeof p.labelField === "string" ? p.labelField : "label";
+    const scoreField = typeof p.scoreField === "string" ? p.scoreField : "score";
+    return {
+      ...(id ? { id } : {}),
+      kind: "rocPr",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(p.mode === "roc" || p.mode === "pr" || p.mode === "both" ? { rocMode: p.mode } : {}),
+      data,
+      x: { field: labelField },
+      series: [
+        {
+          id: scoreField,
+          mark: "rocPr",
+          key: scoreField,
+          categoryKey: labelField,
+          label: "Predicted Probability"
+        }
+      ]
+    };
+  }
+
+  if (element.type === CalibrationChart) {
+    const labelField = typeof p.labelField === "string" ? p.labelField : "label";
+    const scoreField = typeof p.scoreField === "string" ? p.scoreField : "score";
+    return {
+      ...(id ? { id } : {}),
+      kind: "calibration",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(typeof p.bins === "number" ? { calibrationBins: p.bins } : {}),
+      data,
+      x: { field: labelField },
+      series: [
+        {
+          id: scoreField,
+          mark: "calibration",
+          key: scoreField,
+          categoryKey: labelField,
+          label: "Predicted Probability"
+        }
+      ]
+    };
+  }
+
+  if (element.type === ConfusionMatrix || element.type === ConfusionMatrixChart) {
+    const actualField = typeof p.actualField === "string" ? p.actualField : "actual";
+    const predictedField = typeof p.predictedField === "string" ? p.predictedField : "predicted";
+    const countField = typeof p.countField === "string" ? p.countField : "count";
+    return {
+      ...(id ? { id } : {}),
+      kind: "confusionMatrix",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(p.normalize === "none" || p.normalize === "row" || p.normalize === "total"
+        ? { confusionNormalize: p.normalize }
+        : {}),
+      ...(Array.isArray(p.classLabels)
+        ? { classLabels: p.classLabels as readonly string[] }
+        : {}),
+      data,
+      x: { field: actualField },
+      series: [
+        {
+          id: countField,
+          mark: "confusionMatrix",
+          key: countField,
+          yField: predictedField,
+          label: "Predictions"
+        }
+      ]
     };
   }
 

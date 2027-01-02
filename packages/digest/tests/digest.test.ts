@@ -288,4 +288,73 @@ describe("@glimmercn/digest", () => {
       expect(tsx).toContain(check.expectedTsxTag);
     }
   });
+
+  it("validates, digests (topology & mlMetrics), and generates TSX for Waves 51–65 cartography, DAG, and ML fixtures", () => {
+    const schema = getChartSpecJsonSchema();
+    const props = schema.properties as Record<string, { enum?: readonly string[] }>;
+    const kindEnum = props.kind?.enum ?? [];
+    for (const k of ["dag", "rocPr", "calibration", "confusionMatrix"]) {
+      expect(kindEnum, `schema kind enum contains ${k}`).toContain(k);
+    }
+    const projEnum = props.projection?.enum ?? [];
+    for (const p of ["equalEarth", "albersUsa", "naturalEarth1"]) {
+      expect(projEnum, `schema projection enum contains ${p}`).toContain(p);
+    }
+
+    const waveChecks: readonly {
+      id: string;
+      expectedKind: string;
+      expectedTsxTag: string;
+      expectTopology?: boolean;
+      expectMlMetrics?: boolean;
+    }[] = [
+      { id: "topojson-equal-earth", expectedKind: "map", expectedTsxTag: "<MapChart" },
+      {
+        id: "dag-ml-pipeline",
+        expectedKind: "dag",
+        expectedTsxTag: "<DagChart",
+        expectTopology: true
+      },
+      {
+        id: "roc-pr-classifier",
+        expectedKind: "rocPr",
+        expectedTsxTag: "<RocPrChart",
+        expectMlMetrics: true
+      },
+      {
+        id: "calibration-reliability",
+        expectedKind: "calibration",
+        expectedTsxTag: "<CalibrationChart",
+        expectMlMetrics: true
+      },
+      {
+        id: "confusion-matrix-eval",
+        expectedKind: "confusionMatrix",
+        expectedTsxTag: "<ConfusionMatrix",
+        expectMlMetrics: true
+      }
+    ];
+
+    for (const check of waveChecks) {
+      const fixture = getPreviewFixture(check.id);
+      expect(fixture, check.id).toBeDefined();
+      const validation = validateChartSpec(fixture!.spec);
+      expect(validation.valid, `${check.id} valid`).toBe(true);
+      const digest = computeChartDigest(fixture!.spec);
+      expect(digest.kind).toBe(check.expectedKind);
+      expect(digest.status).toBe("ready");
+      if (check.expectTopology) {
+        expect(digest.topology).toBeDefined();
+        expect(digest.topology!.nodeCount).toBeGreaterThan(0);
+        expect(digest.topology!.isDag).toBe(true);
+      }
+      if (check.expectMlMetrics) {
+        expect(digest.mlMetrics).toBeDefined();
+      }
+      const md = formatDigestMarkdown(digest);
+      expect(md.length).toBeGreaterThan(30);
+      const tsx = specToTsx(fixture!.spec);
+      expect(tsx).toContain(check.expectedTsxTag);
+    }
+  });
 });

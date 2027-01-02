@@ -4,6 +4,7 @@ import {
   clusterGeoMarkers,
   computeIdwGrid,
   createGeoProjection,
+  decodeTopoJson,
   formatValue,
   geoCentroid,
   geoPath,
@@ -15,7 +16,8 @@ import {
   type GeoFeature,
   type GeoMarkerPoint,
   type GeoProjectionType,
-  type IdwSamplePoint
+  type IdwSamplePoint,
+  type TopoJsonTopology
 } from "@glimmercn/primitives";
 import {
   computeChartDigest,
@@ -48,6 +50,8 @@ export interface MapChartProps<TDatum = Record<string, unknown>> {
   readonly description?: string;
   readonly data: readonly TDatum[];
   readonly features?: readonly GeoFeature[];
+  readonly topology?: TopoJsonTopology;
+  readonly topologyObject?: string;
   readonly projection?: GeoProjectionType;
   readonly joinBy?: string;
   readonly valueField?: string;
@@ -173,8 +177,18 @@ export function MapChart<TDatum = Record<string, unknown>>(
   const dashboard = useChartDashboard();
   const effectiveLinkField = props.linkField ?? props._specOverride?.linkField;
   const rows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const activeTopology = props.topology ?? props._specOverride?.topology;
+  const activeTopologyObject = props.topologyObject ?? props._specOverride?.topologyObject;
+  const decodedTopoFeatures = useMemo(
+    () =>
+      activeTopology ? decodeTopoJson(activeTopology, activeTopologyObject).features : undefined,
+    [activeTopology, activeTopologyObject]
+  );
   const features =
-    props.features ?? props._specOverride?.geoFeatures ?? WORLD_REGIONS_GEOJSON.features;
+    props.features ??
+    props._specOverride?.geoFeatures ??
+    decodedTopoFeatures ??
+    WORLD_REGIONS_GEOJSON.features;
   const projectionType: GeoProjectionType =
     props.projection ?? props._specOverride?.projection ?? "naturalEarth";
   const explicitJoinBy = props.joinBy ?? props._specOverride?.x?.field;
@@ -210,6 +224,8 @@ export function MapChart<TDatum = Record<string, unknown>>(
         ...(props.title ? { title: props.title } : {}),
         data: rows,
         geoFeatures: features,
+        ...(activeTopology ? { topology: activeTopology } : {}),
+        ...(activeTopologyObject ? { topologyObject: activeTopologyObject } : {}),
         projection: projectionType,
         ...(clusterMarkers ? { clusterMarkers } : {}),
         ...(colorAxisScale !== "linear" ? { colorAxisScale } : {}),
@@ -227,6 +243,8 @@ export function MapChart<TDatum = Record<string, unknown>>(
       props.title,
       rows,
       features,
+      activeTopology,
+      activeTopologyObject,
       projectionType,
       clusterMarkers,
       colorAxisScale,
@@ -1174,4 +1192,16 @@ export function MapMarkerChart<TDatum = Record<string, unknown>>(
   props: MapChartProps<TDatum>
 ): React.ReactElement {
   return <MapChart {...props} mode={props.mode ?? "mappoint"} />;
+}
+
+export function ChoroplethMap<TDatum = Record<string, unknown>>(
+  props: MapChartProps<TDatum>
+): React.ReactElement {
+  return <MapChart {...props} mode={props.mode ?? "choropleth"} />;
+}
+
+export function BubbleMap<TDatum = Record<string, unknown>>(
+  props: MapChartProps<TDatum>
+): React.ReactElement {
+  return <MapChart {...props} mode={props.mode ?? "mapbubble"} />;
 }

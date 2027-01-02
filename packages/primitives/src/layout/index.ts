@@ -1854,4 +1854,785 @@ export function projectExtrudedPolygon3D(
   return faces;
 }
 
+/* ============================================================================
+ * Waves 57–58: GraphTopologyDigest & Sugiyama Layered DAG Layout
+ * ========================================================================== */
+export interface GraphHubSummary {
+  readonly id: string;
+  readonly inDegree: number;
+  readonly outDegree: number;
+}
+
+export interface GraphTopologyDigest {
+  readonly nodeCount: number;
+  readonly edgeCount: number;
+  readonly componentCount: number;
+  readonly isDag: boolean;
+  readonly topHubs: readonly GraphHubSummary[];
+}
+
+export function computeGraphTopologyDigest(
+  nodes: readonly GraphNodeInput[],
+  links: readonly GraphLinkInput[]
+): GraphTopologyDigest {
+  const nodeIds = new Set<string>(nodes.map((n) => n.id));
+  for (const l of links) {
+    nodeIds.add(l.source);
+    nodeIds.add(l.target);
+  }
+  const allIds = [...nodeIds];
+  if (allIds.length === 0) {
+    return {
+      nodeCount: 0,
+      edgeCount: 0,
+      componentCount: 0,
+      isDag: true,
+      topHubs: []
+    };
+  }
+
+  const inDeg = new Map<string, number>();
+  const outDeg = new Map<string, number>();
+  const undirected = new Map<string, string[]>();
+  const directed = new Map<string, string[]>();
+
+  for (const id of allIds) {
+    inDeg.set(id, 0);
+    outDeg.set(id, 0);
+    undirected.set(id, []);
+    directed.set(id, []);
+  }
+
+  let validEdges = 0;
+  for (const l of links) {
+    if (!nodeIds.has(l.source) || !nodeIds.has(l.target)) continue;
+    validEdges++;
+    outDeg.set(l.source, (outDeg.get(l.source) ?? 0) + 1);
+    inDeg.set(l.target, (inDeg.get(l.target) ?? 0) + 1);
+    undirected.get(l.source)!.push(l.target);
+    undirected.get(l.target)!.push(l.source);
+    directed.get(l.source)!.push(l.target);
+  }
+
+  // Connected components via BFS on undirected adjacency
+  const visited = new Set<string>();
+  let componentCount = 0;
+  for (const id of allIds) {
+    if (visited.has(id)) continue;
+    componentCount++;
+    const queue = [id];
+    visited.add(id);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const nb of undirected.get(cur) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+  }
+
+  // Cycle detection via Kahn's topological sort
+  const tempIn = new Map<string, number>(inDeg);
+  const ready: string[] = [];
+  for (const [id, d] of tempIn.entries()) {
+    if (d === 0) ready.push(id);
+  }
+  let processed = 0;
+  while (ready.length > 0) {
+    const u = ready.shift()!;
+    processed++;
+    for (const v of directed.get(u) ?? []) {
+      const next = (tempIn.get(v) ?? 0) - 1;
+      tempIn.set(v, next);
+      if (next === 0) ready.push(v);
+    }
+  }
+  const isDag = processed === allIds.length;
+
+  const topHubs: GraphHubSummary[] = allIds
+    .map((id) => ({
+      id,
+      inDegree: inDeg.get(id) ?? 0,
+      outDegree: outDeg.get(id) ?? 0
+    }))
+    .sort((a, b) => b.inDegree + b.outDegree - (a.inDegree + a.outDegree) || a.id.localeCompare(b.id))
+    .slice(0, 10);
+
+  return {
+    nodeCount: allIds.length,
+    edgeCount: validEdges,
+    componentCount,
+    isDag,
+    topHubs
+  };
+}
+
+export interface DagNodeInput extends GraphNodeInput {
+  readonly status?: "ok" | "running" | "warning" | "error";
+  readonly durationMs?: number;
+  readonly detail?: string;
+}
+
+export interface PositionedDagNode extends Omit<DagNodeInput, "x" | "y"> {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly layer: number;
+  readonly order: number;
+  readonly inDegree: number;
+  readonly outDegree: number;
+}
+
+export interface PositionedDagEdge extends GraphLinkInput {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly path: string;
+  readonly reversed: boolean;
+}
+
+export interface SugiyamaDagLayoutOptions {
+  readonly orientation?: "horizontal" | "vertical";
+  readonly nodeWidth?: number;
+  readonly nodeHeight?: number;
+  readonly sweeps?: number;
+}
+
+export function sugiyamaDagLayout(
+  nodes: readonly DagNodeInput[],
+  links: readonly GraphLinkInput[],
+  width: number,
+  height: number,
+  options?: SugiyamaDagLayoutOptions
+): {
+  readonly nodes: readonly PositionedDagNode[];
+  readonly edges: readonly PositionedDagEdge[];
+  readonly layerCount: number;
+  readonly topology: GraphTopologyDigest;
+} {
+  const topology = computeGraphTopologyDigest(nodes, links);
+  if (nodes.length === 0) {
+    return { nodes: [], edges: [], layerCount: 0, topology };
+  }
+
+  const orientation = options?.orientation ?? "horizontal";
+  const nodeW = options?.nodeWidth ?? (orientation === "horizontal" ? 116 : 108);
+  const nodeH = options?.nodeHeight ?? (orientation === "horizontal" ? 42 : 38);
+  const sweeps = Math.max(2, Math.min(12, options?.sweeps ?? 6));
+
+  const nodeMap = new Map<string, DagNodeInput>();
+  for (const n of nodes) nodeMap.set(n.id, n);
+
+  // Build cycle-broken DAG edges via DFS coloring
+  const rawAdj = new Map<string, string[]>();
+  for (const n of nodes) rawAdj.set(n.id, []);
+  for (const l of links) {
+    if (nodeMap.has(l.source) && nodeMap.has(l.target) && l.source !== l.target) {
+      rawAdj.get(l.source)!.push(l.target);
+    }
+  }
+
+  const color = new Map<string, 0 | 1 | 2>();
+  for (const n of nodes) color.set(n.id, 0);
+  const backEdges = new Set<string>();
+
+  const dfs = (u: string): void => {
+    color.set(u, 1);
+    for (const v of rawAdj.get(u) ?? []) {
+      const c = color.get(v) ?? 0;
+      if (c === 1) {
+        backEdges.add(`${u}->${v}`);
+      } else if (c === 0) {
+        dfs(v);
+      }
+    }
+    color.set(u, 2);
+  };
+  for (const n of nodes) {
+    if ((color.get(n.id) ?? 0) === 0) dfs(n.id);
+  }
+
+  const dagOut = new Map<string, string[]>();
+  const dagIn = new Map<string, string[]>();
+  const inDeg = new Map<string, number>();
+  const realIn = new Map<string, number>();
+  const realOut = new Map<string, number>();
+  for (const n of nodes) {
+    dagOut.set(n.id, []);
+    dagIn.set(n.id, []);
+    inDeg.set(n.id, 0);
+    realIn.set(n.id, 0);
+    realOut.set(n.id, 0);
+  }
+
+  for (const l of links) {
+    if (!nodeMap.has(l.source) || !nodeMap.has(l.target) || l.source === l.target) continue;
+    realOut.set(l.source, (realOut.get(l.source) ?? 0) + 1);
+    realIn.set(l.target, (realIn.get(l.target) ?? 0) + 1);
+    const isBack = backEdges.has(`${l.source}->${l.target}`);
+    const u = isBack ? l.target : l.source;
+    const v = isBack ? l.source : l.target;
+    dagOut.get(u)!.push(v);
+    dagIn.get(v)!.push(u);
+    inDeg.set(v, (inDeg.get(v) ?? 0) + 1);
+  }
+
+  // Longest-path layer assignment
+  const layerOf = new Map<string, number>();
+  const queue: string[] = [];
+  for (const n of nodes) {
+    layerOf.set(n.id, 0);
+    if ((inDeg.get(n.id) ?? 0) === 0) queue.push(n.id);
+  }
+  if (queue.length === 0 && nodes[0]) queue.push(nodes[0].id);
+
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    const uLayer = layerOf.get(u) ?? 0;
+    for (const v of dagOut.get(u) ?? []) {
+      if (uLayer + 1 > (layerOf.get(v) ?? 0)) {
+        layerOf.set(v, uLayer + 1);
+      }
+      const next = (inDeg.get(v) ?? 0) - 1;
+      inDeg.set(v, next);
+      if (next === 0) queue.push(v);
+    }
+  }
+
+  let maxLayer = 0;
+  for (const l of layerOf.values()) {
+    if (l > maxLayer) maxLayer = l;
+  }
+  const layerCount = maxLayer + 1;
+  const layers: string[][] = Array.from({ length: layerCount }, () => []);
+  for (const n of nodes) {
+    layers[layerOf.get(n.id) ?? 0]!.push(n.id);
+  }
+
+  // Barycentric crossing minimization sweeps
+  const orderOf = new Map<string, number>();
+  const refreshOrders = (): void => {
+    for (const layer of layers) {
+      layer.forEach((id, idx) => orderOf.set(id, idx));
+    }
+  };
+  refreshOrders();
+
+  for (let sweep = 0; sweep < sweeps; sweep++) {
+    if (sweep % 2 === 0) {
+      for (let l = 1; l < layerCount; l++) {
+        const cur = layers[l]!;
+        cur.sort((a, b) => {
+          const pa = (dagIn.get(a) ?? []).filter((p) => (layerOf.get(p) ?? 0) < l);
+          const pb = (dagIn.get(b) ?? []).filter((p) => (layerOf.get(p) ?? 0) < l);
+          const ba =
+            pa.length > 0
+              ? pa.reduce((acc, p) => acc + (orderOf.get(p) ?? 0), 0) / pa.length
+              : orderOf.get(a) ?? 0;
+          const bb =
+            pb.length > 0
+              ? pb.reduce((acc, p) => acc + (orderOf.get(p) ?? 0), 0) / pb.length
+              : orderOf.get(b) ?? 0;
+          return ba - bb;
+        });
+        refreshOrders();
+      }
+    } else {
+      for (let l = layerCount - 2; l >= 0; l--) {
+        const cur = layers[l]!;
+        cur.sort((a, b) => {
+          const ca = (dagOut.get(a) ?? []).filter((c) => (layerOf.get(c) ?? 0) > l);
+          const cb = (dagOut.get(b) ?? []).filter((c) => (layerOf.get(c) ?? 0) > l);
+          const ba =
+            ca.length > 0
+              ? ca.reduce((acc, c) => acc + (orderOf.get(c) ?? 0), 0) / ca.length
+              : orderOf.get(a) ?? 0;
+          const bb =
+            cb.length > 0
+              ? cb.reduce((acc, c) => acc + (orderOf.get(c) ?? 0), 0) / cb.length
+              : orderOf.get(b) ?? 0;
+          return ba - bb;
+        });
+        refreshOrders();
+      }
+    }
+  }
+
+  // Coordinate assignment inside plotBox [width x height]
+  const safeW = Math.max(nodeW + 24, width);
+  const safeH = Math.max(nodeH + 24, height);
+  const maxNodesInLayer = Math.max(1, ...layers.map((l) => l.length));
+  const effW =
+    orientation === "horizontal"
+      ? Math.min(nodeW, Math.max(54, (safeW - (layerCount - 1) * 28) / Math.max(1, layerCount)))
+      : Math.min(nodeW, Math.max(60, (safeW - (maxNodesInLayer - 1) * 14) / maxNodesInLayer));
+  const effH =
+    orientation === "horizontal"
+      ? Math.min(nodeH, Math.max(26, (safeH - (maxNodesInLayer - 1) * 12) / maxNodesInLayer))
+      : Math.min(nodeH, Math.max(26, (safeH - (layerCount - 1) * 28) / Math.max(1, layerCount)));
+
+  const positionedNodes: PositionedDagNode[] = [];
+  const posById = new Map<string, PositionedDagNode>();
+
+  for (let l = 0; l < layerCount; l++) {
+    const col = layers[l]!;
+    const count = col.length;
+    for (let idx = 0; idx < count; idx++) {
+      const id = col[idx]!;
+      const raw = nodeMap.get(id)!;
+      let cx: number;
+      let cy: number;
+      if (orientation === "horizontal") {
+        cx =
+          layerCount <= 1
+            ? safeW / 2
+            : effW / 2 + (l / (layerCount - 1)) * Math.max(0, safeW - effW);
+        cy =
+          count <= 1
+            ? safeH / 2
+            : effH / 2 + ((idx + 0.5) / count) * Math.max(0, safeH - effH);
+      } else {
+        cy =
+          layerCount <= 1
+            ? safeH / 2
+            : effH / 2 + (l / (layerCount - 1)) * Math.max(0, safeH - effH);
+        cx =
+          count <= 1
+            ? safeW / 2
+            : effW / 2 + ((idx + 0.5) / count) * Math.max(0, safeW - effW);
+      }
+      const { x: _ox, y: _oy, ...rest } = raw;
+      const pNode: PositionedDagNode = {
+        ...rest,
+        x: cx,
+        y: cy,
+        width: effW,
+        height: effH,
+        layer: l,
+        order: idx,
+        inDegree: realIn.get(id) ?? 0,
+        outDegree: realOut.get(id) ?? 0
+      };
+      positionedNodes.push(pNode);
+      posById.set(id, pNode);
+    }
+  }
+
+  const edges: PositionedDagEdge[] = [];
+  for (const l of links) {
+    const s = posById.get(l.source);
+    const t = posById.get(l.target);
+    if (!s || !t) continue;
+    const reversed = backEdges.has(`${l.source}->${l.target}`);
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+    let path: string;
+    if (orientation === "horizontal") {
+      const forward = t.x >= s.x;
+      x1 = forward ? s.x + s.width / 2 : s.x - s.width / 2;
+      y1 = s.y;
+      x2 = forward ? t.x - t.width / 2 : t.x + t.width / 2;
+      y2 = t.y;
+      const mx = (x1 + x2) / 2;
+      path = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${mx.toFixed(1)} ${y1.toFixed(1)}, ${mx.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    } else {
+      const forward = t.y >= s.y;
+      x1 = s.x;
+      y1 = forward ? s.y + s.height / 2 : s.y - s.height / 2;
+      x2 = t.x;
+      y2 = forward ? t.y - t.height / 2 : t.y + t.height / 2;
+      const my = (y1 + y2) / 2;
+      path = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    }
+    edges.push({
+      ...l,
+      x1,
+      y1,
+      x2,
+      y2,
+      path,
+      reversed
+    });
+  }
+
+  return {
+    nodes: positionedNodes,
+    edges,
+    layerCount,
+    topology
+  };
+}
+
+export const dagLayout = sugiyamaDagLayout;
+
+/* ============================================================================
+ * Wave 65: Statistical & ML Evaluation Suite Math Primitives
+ * (ROC / PR AUC + Optimal F1, Calibration Brier / ECE, Confusion Matrix)
+ * ========================================================================== */
+export interface BinaryClassificationSample {
+  readonly label: number | boolean; // 1 / true for positive, 0 / false for negative
+  readonly score: number; // predicted probability or score in [0, 1]
+}
+
+export interface RocPoint {
+  readonly threshold: number;
+  readonly fpr: number;
+  readonly tpr: number;
+}
+
+export interface PrPoint {
+  readonly threshold: number;
+  readonly recall: number;
+  readonly precision: number;
+  readonly f1: number;
+}
+
+export interface RocPrMetricsResult {
+  readonly rocCurve: readonly RocPoint[];
+  readonly prCurve: readonly PrPoint[];
+  readonly rocAuc: number;
+  readonly prAuc: number;
+  readonly bestThreshold: number;
+  readonly bestF1: number;
+  readonly bestPrecision: number;
+  readonly bestRecall: number;
+  readonly bestFpr: number;
+  readonly positiveCount: number;
+  readonly negativeCount: number;
+}
+
+export function computeRocPrMetrics(
+  samples: readonly BinaryClassificationSample[]
+): RocPrMetricsResult {
+  if (samples.length === 0) {
+    return {
+      rocCurve: [
+        { threshold: 1, fpr: 0, tpr: 0 },
+        { threshold: 0, fpr: 1, tpr: 1 }
+      ],
+      prCurve: [
+        { threshold: 1, recall: 0, precision: 1, f1: 0 },
+        { threshold: 0, recall: 1, precision: 0, f1: 0 }
+      ],
+      rocAuc: 0.5,
+      prAuc: 0,
+      bestThreshold: 0.5,
+      bestF1: 0,
+      bestPrecision: 0,
+      bestRecall: 0,
+      bestFpr: 0,
+      positiveCount: 0,
+      negativeCount: 0
+    };
+  }
+
+  const normalized = samples
+    .map((s) => ({
+      pos: s.label === true || s.label === 1 || Number(s.label) > 0,
+      score: Number.isFinite(s.score) ? s.score : 0
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  let totalPos = 0;
+  let totalNeg = 0;
+  for (const s of normalized) {
+    if (s.pos) totalPos++;
+    else totalNeg++;
+  }
+
+  const rocCurve: RocPoint[] = [{ threshold: 1.0001, fpr: 0, tpr: 0 }];
+  const prCurve: PrPoint[] = [{ threshold: 1.0001, recall: 0, precision: 1, f1: 0 }];
+
+  let tp = 0;
+  let fp = 0;
+  let bestF1 = -1;
+  let bestThreshold = 0.5;
+  let bestPrecision = 0;
+  let bestRecall = 0;
+  let bestFpr = 0;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const cur = normalized[i]!;
+    if (cur.pos) tp++;
+    else fp++;
+
+    const next = normalized[i + 1];
+    if (next && Math.abs(next.score - cur.score) < 1e-12) continue;
+
+    const tpr = totalPos > 0 ? tp / totalPos : 0;
+    const fpr = totalNeg > 0 ? fp / totalNeg : 0;
+    const precision = tp + fp > 0 ? tp / (tp + fp) : 1;
+    const recall = tpr;
+    const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+
+    rocCurve.push({ threshold: cur.score, fpr, tpr });
+    prCurve.push({ threshold: cur.score, recall, precision, f1 });
+
+    if (f1 > bestF1) {
+      bestF1 = f1;
+      bestThreshold = cur.score;
+      bestPrecision = precision;
+      bestRecall = recall;
+      bestFpr = fpr;
+    }
+  }
+
+  const lastRoc = rocCurve[rocCurve.length - 1]!;
+  if (lastRoc.fpr < 1 || lastRoc.tpr < 1) {
+    rocCurve.push({ threshold: 0, fpr: 1, tpr: 1 });
+  }
+
+  let rocAuc = 0;
+  for (let i = 1; i < rocCurve.length; i++) {
+    const prev = rocCurve[i - 1]!;
+    const cur = rocCurve[i]!;
+    rocAuc += (cur.fpr - prev.fpr) * ((prev.tpr + cur.tpr) / 2);
+  }
+
+  let prAuc = 0;
+  for (let i = 1; i < prCurve.length; i++) {
+    const prev = prCurve[i - 1]!;
+    const cur = prCurve[i]!;
+    prAuc += Math.max(0, cur.recall - prev.recall) * ((prev.precision + cur.precision) / 2);
+  }
+
+  return {
+    rocCurve,
+    prCurve,
+    rocAuc: Number(Math.max(0, Math.min(1, rocAuc)).toFixed(4)),
+    prAuc: Number(Math.max(0, Math.min(1, prAuc)).toFixed(4)),
+    bestThreshold: Number(bestThreshold.toFixed(4)),
+    bestF1: Number(Math.max(0, bestF1).toFixed(4)),
+    bestPrecision: Number(bestPrecision.toFixed(4)),
+    bestRecall: Number(bestRecall.toFixed(4)),
+    bestFpr: Number(bestFpr.toFixed(4)),
+    positiveCount: totalPos,
+    negativeCount: totalNeg
+  };
+}
+
+export interface CalibrationBin {
+  readonly index: number;
+  readonly binStart: number;
+  readonly binEnd: number;
+  readonly count: number;
+  readonly meanPredicted: number;
+  readonly empiricalRate: number;
+  readonly gap: number;
+}
+
+export interface CalibrationMetricsResult {
+  readonly bins: readonly CalibrationBin[];
+  readonly nonEmptyBins: readonly CalibrationBin[];
+  readonly brierScore: number;
+  readonly ece: number;
+  readonly sampleCount: number;
+}
+
+export function computeCalibrationBins(
+  samples: readonly BinaryClassificationSample[],
+  binCount = 10
+): CalibrationMetricsResult {
+  const k = Math.max(2, Math.min(25, Math.round(binCount)));
+  const buckets = Array.from({ length: k }, (_, idx) => ({
+    index: idx,
+    binStart: idx / k,
+    binEnd: (idx + 1) / k,
+    count: 0,
+    predSum: 0,
+    posSum: 0
+  }));
+
+  if (samples.length === 0) {
+    const emptyBins: CalibrationBin[] = buckets.map((b) => ({
+      index: b.index,
+      binStart: b.binStart,
+      binEnd: b.binEnd,
+      count: 0,
+      meanPredicted: (b.binStart + b.binEnd) / 2,
+      empiricalRate: 0,
+      gap: 0
+    }));
+    return {
+      bins: emptyBins,
+      nonEmptyBins: [],
+      brierScore: 0,
+      ece: 0,
+      sampleCount: 0
+    };
+  }
+
+  let brierSum = 0;
+  for (const s of samples) {
+    const p = Math.max(0, Math.min(1, Number.isFinite(s.score) ? s.score : 0));
+    const y = s.label === true || s.label === 1 || Number(s.label) > 0 ? 1 : 0;
+    brierSum += (p - y) * (p - y);
+    const idx = Math.min(k - 1, Math.floor(p * k));
+    const bucket = buckets[idx]!;
+    bucket.count++;
+    bucket.predSum += p;
+    bucket.posSum += y;
+  }
+
+  const n = samples.length;
+  let eceSum = 0;
+  const bins: CalibrationBin[] = buckets.map((b) => {
+    const meanPred = b.count > 0 ? b.predSum / b.count : (b.binStart + b.binEnd) / 2;
+    const emp = b.count > 0 ? b.posSum / b.count : 0;
+    const gap = b.count > 0 ? Math.abs(emp - meanPred) : 0;
+    eceSum += (b.count / n) * gap;
+    return {
+      index: b.index,
+      binStart: Number(b.binStart.toFixed(4)),
+      binEnd: Number(b.binEnd.toFixed(4)),
+      count: b.count,
+      meanPredicted: Number(meanPred.toFixed(4)),
+      empiricalRate: Number(emp.toFixed(4)),
+      gap: Number(gap.toFixed(4))
+    };
+  });
+
+  return {
+    bins,
+    nonEmptyBins: bins.filter((b) => b.count > 0),
+    brierScore: Number((brierSum / n).toFixed(4)),
+    ece: Number(eceSum.toFixed(4)),
+    sampleCount: n
+  };
+}
+
+export interface ConfusionCellInput {
+  readonly actual: string;
+  readonly predicted: string;
+  readonly count: number;
+}
+
+export interface ConfusionMatrixCell {
+  readonly actual: string;
+  readonly predicted: string;
+  readonly count: number;
+  readonly rowShare: number;
+  readonly totalShare: number;
+  readonly isDiagonal: boolean;
+}
+
+export interface ConfusionMatrixSummary {
+  readonly labels: readonly string[];
+  readonly cells: readonly ConfusionMatrixCell[];
+  readonly total: number;
+  readonly correct: number;
+  readonly accuracy: number;
+  readonly macroPrecision: number;
+  readonly macroRecall: number;
+  readonly macroF1: number;
+  readonly topErrors: readonly {
+    readonly actual: string;
+    readonly predicted: string;
+    readonly count: number;
+  }[];
+}
+
+export function computeConfusionMatrixSummary(
+  inputs: readonly ConfusionCellInput[],
+  explicitLabels?: readonly string[]
+): ConfusionMatrixSummary {
+  const labelSet = new Set<string>(explicitLabels ?? []);
+  for (const c of inputs) {
+    labelSet.add(c.actual);
+    labelSet.add(c.predicted);
+  }
+  const labels = [...labelSet];
+  if (labels.length === 0) {
+    return {
+      labels: [],
+      cells: [],
+      total: 0,
+      correct: 0,
+      accuracy: 0,
+      macroPrecision: 0,
+      macroRecall: 0,
+      macroF1: 0,
+      topErrors: []
+    };
+  }
+
+  const grid = new Map<string, number>();
+  let total = 0;
+  for (const c of inputs) {
+    const v = Number.isFinite(c.count) ? Math.max(0, c.count) : 0;
+    const key = `${c.actual}\u0000${c.predicted}`;
+    grid.set(key, (grid.get(key) ?? 0) + v);
+    total += v;
+  }
+
+  const rowSums = new Map<string, number>();
+  const colSums = new Map<string, number>();
+  for (const a of labels) {
+    let rs = 0;
+    for (const p of labels) {
+      const v = grid.get(`${a}\u0000${p}`) ?? 0;
+      rs += v;
+      colSums.set(p, (colSums.get(p) ?? 0) + v);
+    }
+    rowSums.set(a, rs);
+  }
+
+  const cells: ConfusionMatrixCell[] = [];
+  let correct = 0;
+  const offDiag: { actual: string; predicted: string; count: number }[] = [];
+
+  for (const a of labels) {
+    const rs = rowSums.get(a) ?? 0;
+    for (const p of labels) {
+      const count = grid.get(`${a}\u0000${p}`) ?? 0;
+      const isDiagonal = a === p;
+      if (isDiagonal) correct += count;
+      else if (count > 0) offDiag.push({ actual: a, predicted: p, count });
+      cells.push({
+        actual: a,
+        predicted: p,
+        count,
+        rowShare: rs > 0 ? count / rs : 0,
+        totalShare: total > 0 ? count / total : 0,
+        isDiagonal
+      });
+    }
+  }
+
+  let precSum = 0;
+  let recSum = 0;
+  let f1Sum = 0;
+  for (const k of labels) {
+    const tp = grid.get(`${k}\u0000${k}`) ?? 0;
+    const rs = rowSums.get(k) ?? 0;
+    const cs = colSums.get(k) ?? 0;
+    const prec = cs > 0 ? tp / cs : 0;
+    const rec = rs > 0 ? tp / rs : 0;
+    const f1 = prec + rec > 0 ? (2 * prec * rec) / (prec + rec) : 0;
+    precSum += prec;
+    recSum += rec;
+    f1Sum += f1;
+  }
+
+  offDiag.sort((a, b) => b.count - a.count);
+
+  return {
+    labels,
+    cells,
+    total,
+    correct,
+    accuracy: total > 0 ? Number((correct / total).toFixed(4)) : 0,
+    macroPrecision: Number((precSum / labels.length).toFixed(4)),
+    macroRecall: Number((recSum / labels.length).toFixed(4)),
+    macroF1: Number((f1Sum / labels.length).toFixed(4)),
+    topErrors: offDiag.slice(0, 5)
+  };
+}
+
 

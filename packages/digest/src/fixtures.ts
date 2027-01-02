@@ -1757,6 +1757,214 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "topojson-equal-earth",
+    wave: "Wave 52",
+    category: "3D & Spatial",
+    title: "Equal Earth TopoJSON Sovereign Cloud Regions",
+    summary: "Zero-DOM TopoJSON quantized arc stitching projected onto Equal Earth equal-area cartography.",
+    spec: {
+      id: "topojson-equal-earth",
+      kind: "map",
+      title: "Equal Earth TopoJSON Cloud Adoption",
+      projection: "equalEarth",
+      topologyObject: "regions",
+      topology: {
+        type: "Topology",
+        transform: { scale: [1, 1], translate: [0, 0] },
+        arcs: [
+          [
+            [-125, 48],
+            [50, 0],
+            [0, -22],
+            [-50, 0],
+            [0, 22]
+          ],
+          [
+            [-10, 56],
+            [45, 0],
+            [0, -20],
+            [-45, 0],
+            [0, 20]
+          ],
+          [
+            [72, 46],
+            [68, 0],
+            [0, -28],
+            [-68, 0],
+            [0, 28]
+          ],
+          [
+            [-75, -8],
+            [38, 0],
+            [0, -28],
+            [-38, 0],
+            [0, 28]
+          ]
+        ],
+        objects: {
+          regions: {
+            type: "GeometryCollection",
+            geometries: [
+              { type: "Polygon", id: "US-WEST", properties: { code: "US-WEST", name: "North America" }, arcs: [[0]] },
+              { type: "Polygon", id: "EU-CORE", properties: { code: "EU-CORE", name: "Europe" }, arcs: [[1]] },
+              { type: "Polygon", id: "APAC-EAST", properties: { code: "APAC-EAST", name: "Asia Pacific" }, arcs: [[2]] },
+              { type: "Polygon", id: "LATAM-SOUTH", properties: { code: "LATAM-SOUTH", name: "South America" }, arcs: [[3]] }
+            ]
+          }
+        }
+      },
+      data: [
+        { code: "US-WEST", value: 94 },
+        { code: "EU-CORE", value: 82 },
+        { code: "APAC-EAST", value: 76 },
+        { code: "LATAM-SOUTH", value: 58 }
+      ],
+      x: { field: "code" },
+      series: [{ id: "value", mark: "choropleth", key: "value", label: "Adoption Score" }]
+    }
+  },
+  {
+    id: "dag-ml-pipeline",
+    wave: "Wave 58",
+    category: "Hierarchical & Flow",
+    title: "Sugiyama Layered ML Training & Deployment DAG",
+    summary: "Acyclic execution pipeline with Sugiyama barycentric crossing minimization, status badges, and GraphTopologyDigest.",
+    spec: {
+      id: "dag-ml-pipeline",
+      kind: "dag",
+      dagOrientation: "horizontal",
+      title: "LLM Post-Training & Evaluation DAG",
+      data: [],
+      graph: {
+        nodes: [
+          { id: "ingest", label: "Corpus Ingest", status: "ok", durationMs: 1420, value: 14 },
+          { id: "dedup", label: "MinHash Dedup", status: "ok", durationMs: 3180, value: 32 },
+          { id: "sft", label: "SFT Finetune", status: "ok", durationMs: 8400, value: 84 },
+          { id: "reward", label: "Reward Model", status: "ok", durationMs: 4250, value: 43 },
+          { id: "dpo", label: "DPO Alignment", status: "running", durationMs: 6100, value: 61 },
+          { id: "eval", label: "Safety & ROC Eval", status: "warning", durationMs: 1950, value: 20 },
+          { id: "canary", label: "Canary Deploy", status: "ok", durationMs: 890, value: 9 }
+        ],
+        links: [
+          { source: "ingest", target: "dedup", value: 10 },
+          { source: "dedup", target: "sft", value: 10 },
+          { source: "dedup", target: "reward", value: 8 },
+          { source: "sft", target: "dpo", value: 10 },
+          { source: "reward", target: "dpo", value: 8 },
+          { source: "dpo", target: "eval", value: 10 },
+          { source: "eval", target: "canary", value: 10 }
+        ]
+      },
+      series: [{ id: "duration", mark: "dag", key: "value", label: "Stage Weight" }]
+    }
+  },
+  {
+    id: "roc-pr-classifier",
+    wave: "Wave 65",
+    category: "Statistical & Financial",
+    title: "Fraud Classifier ROC & Precision-Recall Curves",
+    summary: "Dual ROC + PR evaluation curves with trapezoidal AUC shading, chance baseline, and optimal F1 threshold marker.",
+    spec: {
+      id: "roc-pr-classifier",
+      kind: "rocPr",
+      rocMode: "both",
+      title: "Fraud Detection Model ROC & PR Curves",
+      data: [
+        { label: 1, score: 0.97 },
+        { label: 1, score: 0.93 },
+        { label: 1, score: 0.89 },
+        { label: 0, score: 0.84 },
+        { label: 1, score: 0.81 },
+        { label: 1, score: 0.76 },
+        { label: 0, score: 0.71 },
+        { label: 1, score: 0.68 },
+        { label: 1, score: 0.62 },
+        { label: 0, score: 0.54 },
+        { label: 1, score: 0.49 },
+        { label: 0, score: 0.42 },
+        { label: 0, score: 0.35 },
+        { label: 1, score: 0.29 },
+        { label: 0, score: 0.22 },
+        { label: 0, score: 0.16 },
+        { label: 0, score: 0.11 },
+        { label: 0, score: 0.05 }
+      ],
+      x: { field: "label" },
+      series: [{ id: "score", mark: "rocPr", key: "score", categoryKey: "label", label: "Predicted Probability" }]
+    }
+  },
+  {
+    id: "calibration-reliability",
+    wave: "Wave 65",
+    category: "Statistical & Financial",
+    title: "Probability Calibration & Reliability Diagram",
+    summary: "Empirical positive rate vs predicted probability across quantile/uniform bins with 45° ideal line, Brier score, and ECE.",
+    spec: {
+      id: "calibration-reliability",
+      kind: "calibration",
+      calibrationBins: 5,
+      title: "Churn Probability Calibration Curve",
+      data: [
+        { label: 0, score: 0.06 },
+        { label: 0, score: 0.11 },
+        { label: 0, score: 0.15 },
+        { label: 1, score: 0.18 },
+        { label: 0, score: 0.24 },
+        { label: 0, score: 0.29 },
+        { label: 1, score: 0.34 },
+        { label: 0, score: 0.38 },
+        { label: 1, score: 0.46 },
+        { label: 0, score: 0.51 },
+        { label: 1, score: 0.57 },
+        { label: 0, score: 0.59 },
+        { label: 1, score: 0.66 },
+        { label: 1, score: 0.72 },
+        { label: 0, score: 0.75 },
+        { label: 1, score: 0.79 },
+        { label: 1, score: 0.86 },
+        { label: 1, score: 0.91 },
+        { label: 1, score: 0.95 },
+        { label: 1, score: 0.98 }
+      ],
+      x: { field: "label" },
+      series: [{ id: "score", mark: "calibration", key: "score", categoryKey: "label", label: "Predicted Score" }]
+    }
+  },
+  {
+    id: "confusion-matrix-eval",
+    wave: "Wave 65",
+    category: "Statistical & Financial",
+    title: "Intent Classifier 4-Class Confusion Matrix",
+    summary: "Row-normalized multi-class confusion matrix with diagonal recall contrast, raw counts, overall accuracy, and macro-F1.",
+    spec: {
+      id: "confusion-matrix-eval",
+      kind: "confusionMatrix",
+      confusionNormalize: "row",
+      classLabels: ["Billing", "Technical", "Security", "Account"],
+      title: "Support Triage Intent Confusion Matrix",
+      data: [
+        { actual: "Billing", predicted: "Billing", count: 142 },
+        { actual: "Billing", predicted: "Technical", count: 6 },
+        { actual: "Billing", predicted: "Security", count: 2 },
+        { actual: "Billing", predicted: "Account", count: 10 },
+        { actual: "Technical", predicted: "Billing", count: 5 },
+        { actual: "Technical", predicted: "Technical", count: 168 },
+        { actual: "Technical", predicted: "Security", count: 11 },
+        { actual: "Technical", predicted: "Account", count: 4 },
+        { actual: "Security", predicted: "Billing", count: 1 },
+        { actual: "Security", predicted: "Technical", count: 8 },
+        { actual: "Security", predicted: "Security", count: 129 },
+        { actual: "Security", predicted: "Account", count: 3 },
+        { actual: "Account", predicted: "Billing", count: 9 },
+        { actual: "Account", predicted: "Technical", count: 4 },
+        { actual: "Account", predicted: "Security", count: 2 },
+        { actual: "Account", predicted: "Account", count: 136 }
+      ],
+      x: { field: "actual" },
+      series: [{ id: "count", mark: "confusionMatrix", key: "count", yField: "predicted", label: "Predictions" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",

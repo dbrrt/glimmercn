@@ -71,7 +71,14 @@ import {
   computeAccelerationBands,
   computeOBV,
   computeCumulativeSum,
-  groupOhlcBars
+  groupOhlcBars,
+  decodeTopoJson,
+  computeGraphTopologyDigest,
+  sugiyamaDagLayout,
+  computeRocPrMetrics,
+  computeCalibrationBins,
+  computeConfusionMatrixSummary,
+  type TopoJsonTopology
 } from "@glimmercn/primitives";
 
 describe("@glimmercn/primitives", () => {
@@ -514,5 +521,144 @@ describe("@glimmercn/primitives", () => {
     const weekly = groupOhlcBars(datedBars, { unit: "week" });
     expect(weekly.length).toBeLessThan(datedBars.length);
     expect(weekly.reduce((s, r) => s + Number(r.volume ?? 0), 0)).toBe(7000);
+  });
+
+  it("decodes quantized TopoJSON topologies with ~idx reversed arc stitching and projects Equal Earth & Albers USA", () => {
+    const topology: TopoJsonTopology = {
+      type: "Topology",
+      transform: { scale: [0.5, 0.5], translate: [-120, 30] },
+      arcs: [
+        // Shared border arc 0: (20, 0) -> (20, 20) => (-110, 30) -> (-110, 40)
+        [
+          [20, 0],
+          [0, 20]
+        ],
+        // West outer arc 1: (-110, 40) -> (-120, 40) -> (-120, 30) -> (-110, 30)
+        [
+          [20, 20],
+          [-20, 0],
+          [0, -20],
+          [20, 0]
+        ],
+        // East outer arc 2: (-110, 30) -> (-100, 30) -> (-100, 40) -> (-110, 40)
+        [
+          [20, 0],
+          [20, 0],
+          [0, 20],
+          [-20, 0]
+        ]
+      ],
+      objects: {
+        zones: {
+          type: "GeometryCollection",
+          geometries: [
+            { type: "Polygon", id: "W", properties: { code: "W" }, arcs: [[0, 1]] },
+            { type: "Polygon", id: "E", properties: { code: "E" }, arcs: [[2, ~0]] }
+          ]
+        }
+      }
+    };
+
+    const fc = decodeTopoJson(topology, "zones");
+    expect(fc.type).toBe("FeatureCollection");
+    expect(fc.features.length).toBe(2);
+    const westRing = (fc.features[0]!.geometry as { type: "Polygon"; coordinates: readonly (readonly (readonly [number, number])[])[] }).coordinates[0]!;
+    const eastRing = (fc.features[1]!.geometry as { type: "Polygon"; coordinates: readonly (readonly (readonly [number, number])[])[] }).coordinates[0]!;
+    // Endpoint deduplication stitches 2+4-1 = 5 vertices per closed ring
+    expect(westRing.length).toBe(5);
+    expect(eastRing.length).toBe(5);
+    expect(westRing[0]).toEqual([-110, 30]);
+    expect(eastRing[eastRing.length - 1]).toEqual([-110, 30]);
+
+    for (const projType of ["equalEarth", "albersUsa", "naturalEarth1"] as const) {
+      const proj = createGeoProjection(fc.features, 600, 360, { type: projType });
+      const pt = proj.project(-110, 35);
+      expect(pt).not.toBeNull();
+      expect(Number.isFinite(pt![0])).toBe(true);
+      expect(Number.isFinite(pt![1])).toBe(true);
+      const path = geoPath(fc.features[0]!.geometry, proj);
+      expect(path).toContain("M");
+      expect(path).toContain("Z");
+    }
+  });
+
+  it("computes GraphTopologyDigest, Sugiyama layered DAG layout with cycle-breaking, and ML evaluation metrics", () => {
+    const dagNodes = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "isolated" }];
+    const dagLinks = [
+      { source: "a", target: "b" },
+      { source: "a", target: "c" },
+      { source: "b", target: "d" },
+      { source: "c", target: "d" }
+    ];
+    const topo = computeGraphTopologyDigest(dagNodes, dagLinks);
+    expect(topo.nodeCount).toBe(5);
+    expect(topo.edgeCount).toBe(4);
+    expect(topo.componentCount).toBe(2);
+    expect(topo.isDag).toBe(true);
+    expect(topo.topHubs[0]!.inDegree + topo.topHubs[0]!.outDegree).toBe(2);
+
+    const dag = sugiyamaDagLayout(dagNodes, dagLinks, 640, 320, { orientation: "horizontal" });
+    expect(dag.layerCount).toBe(3);
+    const nodeA = dag.nodes.find((n) => n.id === "a")!;
+    const nodeD = dag.nodes.find((n) => n.id === "d")!;
+    expect(nodeA.x).toBeLessThan(nodeD.x);
+
+    // Cyclic graph breaks back-edges deterministically
+    const cyclic = sugiyamaDagLayout(
+      [{ id: "n1" }, { id: "n2" }, { id: "n3" }],
+      [
+        { source: "n1", target: "n2" },
+        { source: "n2", target: "n3" },
+        { source: "n3", target: "n1" }
+      ],
+      480,
+      300,
+      { orientation: "vertical" }
+    );
+    expect(cyclic.topology.isDag).toBe(false);
+    expect(cyclic.edges.some((e) => e.reversed)).toBe(true);
+
+    // ROC/PR metrics
+    const samples = [
+      { label: 1, score: 0.96 },
+      { label: 1, score: 0.88 },
+      { label: 1, score: 0.74 },
+      { label: 0, score: 0.62 },
+      { label: 1, score: 0.55 },
+      { label: 0, score: 0.31 },
+      { label: 0, score: 0.18 },
+      { label: 0, score: 0.05 }
+    ];
+    const rocPr = computeRocPrMetrics(samples);
+    expect(rocPr.rocAuc).toBeGreaterThan(0.9);
+    expect(rocPr.prAuc).toBeGreaterThan(0.85);
+    expect(rocPr.bestF1).toBeGreaterThan(0.8);
+    expect(rocPr.positiveCount).toBe(4);
+    expect(rocPr.negativeCount).toBe(4);
+
+    // Calibration reliability metrics
+    const cal = computeCalibrationBins(samples, 4);
+    expect(cal.bins.length).toBe(4);
+    expect(cal.nonEmptyBins.length).toBeGreaterThan(0);
+    expect(cal.brierScore).toBeGreaterThanOrEqual(0);
+    expect(cal.brierScore).toBeLessThan(0.25);
+    expect(cal.ece).toBeGreaterThanOrEqual(0);
+    expect(cal.ece).toBeLessThan(0.4);
+
+    // Multi-class confusion matrix summary
+    const cm = computeConfusionMatrixSummary(
+      [
+        { actual: "Cat", predicted: "Cat", count: 45 },
+        { actual: "Cat", predicted: "Dog", count: 5 },
+        { actual: "Dog", predicted: "Cat", count: 3 },
+        { actual: "Dog", predicted: "Dog", count: 47 }
+      ],
+      ["Cat", "Dog"]
+    );
+    expect(cm.total).toBe(100);
+    expect(cm.correct).toBe(92);
+    expect(cm.accuracy).toBeCloseTo(0.92, 4);
+    expect(cm.macroF1).toBeGreaterThan(0.91);
+    expect(cm.topErrors[0]).toEqual({ actual: "Cat", predicted: "Dog", count: 5 });
   });
 });
