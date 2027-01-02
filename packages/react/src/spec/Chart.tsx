@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import type { ValueFormatPreset } from "@glimmercn/primitives";
 import {
   computeDashboardDigest,
+  humanizeKey,
   matchesFilterPredicate,
   parseStreamingChartSpec,
   type ChartSpec,
@@ -169,6 +170,13 @@ import {
   ExecutionGraph,
   RocPrChart
 } from "../ml/MlAndDagCharts.js";
+import {
+  EventStrip,
+  HorizonChart,
+  QuantileHeatmap,
+  SloBurnChart,
+  StatusTimelineChart
+} from "../observability/ObservabilityAndStoryCharts.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -696,6 +704,18 @@ export function Chart<TDatum = Record<string, unknown>>(
   }
   if (spec.kind === "confusionMatrix") {
     return <ConfusionMatrix data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "horizon") {
+    return <HorizonChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "eventStrip") {
+    return <EventStrip data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "quantileHeatmap") {
+    return <QuantileHeatmap data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "sloBurn") {
+    return <SloBurnChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
   }
 
   return (
@@ -2314,6 +2334,120 @@ export function extractChartSpec(
           key: countField,
           yField: predictedField,
           label: "Predictions"
+        }
+      ]
+    };
+  }
+
+  if (element.type === HorizonChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "time";
+    const fields = Array.isArray(p.fields)
+      ? (p.fields as readonly unknown[]).filter((f): f is string => typeof f === "string")
+      : typeof p.valueField === "string"
+        ? [p.valueField]
+        : ["value"];
+    return {
+      ...(id ? { id } : {}),
+      kind: "horizon",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(typeof p.bands === "number" ? { horizonBands: p.bands } : {}),
+      ...(typeof p.baseline === "number" || p.baseline === "mean"
+        ? { horizonBaseline: p.baseline }
+        : {}),
+      data,
+      x: { field: xField },
+      series: fields.map((f) => ({
+        id: f,
+        mark: "horizon" as const,
+        key: f,
+        label: humanizeKey(f)
+      }))
+    };
+  }
+
+  if (element.type === EventStrip || element.type === StatusTimelineChart) {
+    const startField = typeof p.startField === "string" ? p.startField : "start";
+    const endField = typeof p.endField === "string" ? p.endField : "end";
+    const laneField = typeof p.laneField === "string" ? p.laneField : "lane";
+    const severityField = typeof p.severityField === "string" ? p.severityField : "severity";
+    return {
+      ...(id ? { id } : {}),
+      kind: "eventStrip",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      eventEndField: endField,
+      eventSeverityField: severityField,
+      data,
+      x: { field: startField },
+      series: [
+        {
+          id: startField,
+          mark: "eventStrip",
+          key: startField,
+          yField: laneField,
+          label: humanizeKey(startField)
+        }
+      ]
+    };
+  }
+
+  if (element.type === QuantileHeatmap) {
+    const xField = typeof p.xField === "string" ? p.xField : "time";
+    const latencyField = typeof p.latencyField === "string" ? p.latencyField : "latency";
+    const countField = typeof p.countField === "string" ? p.countField : "count";
+    return {
+      ...(id ? { id } : {}),
+      kind: "quantileHeatmap",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(typeof p.buckets === "number" ? { quantileBuckets: p.buckets } : {}),
+      ...(p.scale === "linear" || p.scale === "log" ? { quantileScale: p.scale } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: latencyField,
+          mark: "quantileHeatmap",
+          key: latencyField,
+          sizeKey: countField,
+          ...(typeof p.unit === "string" ? { unit: p.unit } : { unit: "ms" }),
+          label: humanizeKey(latencyField)
+        }
+      ]
+    };
+  }
+
+  if (element.type === SloBurnChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "time";
+    const errField =
+      typeof p.errorRateField === "string"
+        ? p.errorRateField
+        : typeof p.errorsField === "string"
+          ? p.errorsField
+          : "errorRate";
+    const totalField = typeof p.totalField === "string" ? p.totalField : "total";
+    return {
+      ...(id ? { id } : {}),
+      kind: "sloBurn",
+      ...(title ? { title } : {}),
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(typeof p.sloTarget === "number" ? { sloTarget: p.sloTarget } : {}),
+      ...(typeof p.fastBurnThreshold === "number"
+        ? { fastBurnThreshold: p.fastBurnThreshold }
+        : {}),
+      ...(typeof p.slowBurnThreshold === "number"
+        ? { slowBurnThreshold: p.slowBurnThreshold }
+        : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: errField,
+          mark: "sloBurn",
+          key: errField,
+          sizeKey: totalField,
+          label: humanizeKey(errField)
         }
       ]
     };

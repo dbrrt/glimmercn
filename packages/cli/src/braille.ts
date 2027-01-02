@@ -7,10 +7,13 @@ import {
   computeForceGraph3DLayout,
   computeForceGraphLayout,
   computeHexbinLayout,
+  computeHorizonBands,
   computeOrgChartLayout,
   computePackedBubblesLayout,
+  computeQuantileHeatmap,
   computeRegressionCurve,
   computeRocPrMetrics,
+  computeSloBurnMetrics,
   computeStreamgraphStacks,
   computeStreamlineTrails,
   computeVennLayout,
@@ -38,7 +41,9 @@ import {
   treeLayout,
   treemapLayout,
   type BinaryClassificationSample,
-  type ConfusionCellInput
+  type ConfusionCellInput,
+  type QuantileLatencySample,
+  type SloBurnSampleInput
 } from "@glimmercn/primitives";
 import { humanizeKey, type AxisEncoding, type ChartSpec, type SeriesEncoding } from "@glimmercn/digest";
 
@@ -3680,6 +3685,231 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    Confusion Matrix (${summary.labels.length}×${summary.labels.length}): Accuracy=${(summary.accuracy * 100).toFixed(1)}% · Macro-F1=${summary.macroF1.toFixed(3)} · N=${summary.total}`
+    ].join("\n");
+  }
+
+  // Waves 68–69: Multi-Strip Folded Horizon Telemetry
+  if (spec.kind === "horizon") {
+    const stripCount = Math.max(1, spec.series.length);
+    const stripH = Math.max(4, (h - 2) / stripCount);
+    const bands = spec.horizonBands ?? 3;
+    const baseline = spec.horizonBaseline ?? 0;
+
+    spec.series.forEach((s, sIdx) => {
+      const vals = spec.data.map((row, i) => readNum(row, s.key, i) ?? NaN);
+      const hb = computeHorizonBands(vals, { bands, baseline });
+      const yTop = 1 + sIdx * stripH;
+      const yBot = yTop + stripH - 1;
+      const nPts = Math.max(1, vals.length);
+
+      for (let i = 0; i < nPts; i++) {
+        const px = 1 + (i / Math.max(1, nPts - 1)) * (w - 3);
+        for (let b = 0; b < hb.bands; b++) {
+          const posFill = hb.positiveBands[b]?.[i] ?? 0;
+          if (posFill > 0.02) {
+            const fillH = posFill * (stripH - 1);
+            canvas.drawLine(px, yBot, px, yBot - fillH);
+          }
+          const negFill = hb.negativeBands[b]?.[i] ?? 0;
+          if (negFill > 0.02) {
+            const fillH = negFill * (stripH - 1);
+            canvas.drawLine(px, yTop, px, yTop + fillH);
+          }
+        }
+      }
+    });
+
+    const stripNames = spec.series
+      .map((s, idx) => s.label ?? (typeof s.key === "string" ? s.key : `strip-${idx + 1}`))
+      .join(" · ");
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Horizon (${bands}x bands): ${stripNames}`
+    ].join("\n");
+  }
+
+  // Wave 69: Incident & Deployment Event Strip Timeline
+  if (spec.kind === "eventStrip") {
+    const startKey = spec.x?.field ?? "start";
+    const endKey = spec.eventEndField ?? "end";
+    const laneKey = spec.series[0]?.yField ?? spec.series[0]?.categoryKey ?? "lane";
+    const sevKey = spec.eventSeverityField ?? "severity";
+
+    const lanes: string[] = [];
+    const parsed: { lane: string; s: number; e: number; sev: string }[] = [];
+    let minT = Infinity;
+    let maxT = -Infinity;
+
+    for (let i = 0; i < spec.data.length; i++) {
+      const r = spec.data[i] as Record<string, unknown>;
+      const lane = String(r[laneKey] ?? "default");
+      if (!lanes.includes(lane)) lanes.push(lane);
+      const rawS = r[startKey];
+      const rawE = r[endKey];
+      const sVal = isFiniteNumber(rawS) ? rawS : i;
+      const eVal = isFiniteNumber(rawE) ? Math.max(sVal, rawE) : sVal;
+      if (sVal < minT) minT = sVal;
+      if (eVal > maxT) maxT = eVal;
+      parsed.push({ lane, s: sVal, e: eVal, sev: String(r[sevKey] ?? "info") });
+    }
+    if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
+      minT = 0;
+      maxT = 1;
+    } else if (maxT <= minT) {
+      maxT = minT + 1;
+    }
+
+    const laneCount = Math.max(1, lanes.length);
+    const laneH = (h - 2) / laneCount;
+    for (const ev of parsed) {
+      const lIdx = Math.max(0, lanes.indexOf(ev.lane));
+      const yMid = 1 + (lIdx + 0.5) * laneH;
+      const x0 = 2 + ((ev.s - minT) / (maxT - minT)) * (w - 5);
+      const x1 = 2 + ((ev.e - minT) / (maxT - minT)) * (w - 5);
+      const halfH = Math.max(1, laneH * 0.28);
+      canvas.fillRect(x0, yMid - halfH, Math.max(x0 + 2, x1), yMid + halfH);
+    }
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Event Strip: ${parsed.length} events across ${lanes.length} lane(s) [${lanes.join(", ")}]`
+    ].join("\n");
+  }
+
+  // Wave 70: Tail-Latency Quantile Heatmap
+  if (spec.kind === "quantileHeatmap") {
+    const timeKey = spec.x?.field ?? "time";
+    const latKey = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "latency";
+    const cntKey = spec.series[0]?.sizeKey ?? "count";
+    const samples: QuantileLatencySample[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const r = spec.data[i] as Record<string, unknown>;
+      const lat = r[latKey];
+      if (isFiniteNumber(lat)) {
+        const cnt = r[cntKey];
+        samples.push({
+          time: String(r[timeKey] ?? i),
+          latency: lat,
+          ...(isFiniteNumber(cnt) ? { count: cnt } : {})
+        });
+      }
+    }
+    const qh = computeQuantileHeatmap(samples, {
+      buckets: spec.quantileBuckets ?? 12,
+      scale: spec.quantileScale ?? "log"
+    });
+    const tCount = Math.max(1, qh.times.length);
+    const bCount = Math.max(1, qh.bucketEdges.length - 1);
+    const cellW = (w - 4) / tCount;
+    const cellH = (h - 4) / bCount;
+
+    for (const c of qh.cells) {
+      if (c.normalizedDensity <= 0.05) continue;
+      const x0 = 2 + c.timeIndex * cellW;
+      const y0 = h - 2 - (c.bucketIndex + 1) * cellH;
+      const step = c.normalizedDensity >= 0.6 ? 2 : 3;
+      canvas.fillRect(x0, y0, x0 + cellW - 1, y0 + cellH - 1, step);
+    }
+
+    // Draw p50 and p99 trajectories crisp over density field
+    for (let i = 0; i < qh.slices.length - 1; i++) {
+      const s0 = qh.slices[i]!;
+      const s1 = qh.slices[i + 1]!;
+      const x0 = 2 + (i + 0.5) * cellW;
+      const x1 = 2 + (i + 1.5) * cellW;
+      canvas.drawLine(
+        x0,
+        h - 2 - qh.normalizeLatency(s0.p50) * (h - 4),
+        x1,
+        h - 2 - qh.normalizeLatency(s1.p50) * (h - 4)
+      );
+      canvas.drawLine(
+        x0,
+        h - 2 - qh.normalizeLatency(s0.p99) * (h - 4),
+        x1,
+        h - 2 - qh.normalizeLatency(s1.p99) * (h - 4)
+      );
+    }
+
+    const unit = spec.series[0]?.unit ?? "ms";
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Quantiles (${qh.scale}): p50=${qh.overallP50}${unit} · p95=${qh.overallP95}${unit} · p99=${qh.overallP99}${unit}`
+    ].join("\n");
+  }
+
+  // Wave 70: SLO Error-Budget Burn Chart
+  if (spec.kind === "sloBurn") {
+    const timeKey = spec.x?.field ?? "time";
+    const primaryKey = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "errorRate";
+    const totalKey = spec.series[0]?.sizeKey ?? "total";
+    const samples: SloBurnSampleInput[] = spec.data.map((row, i) => {
+      const r = row as Record<string, unknown>;
+      const rawPrimary = r[primaryKey];
+      const rawTotal = r[totalKey];
+      const rawErrors = r["errors"];
+      const rawRate = r["errorRate"];
+      const isErr = primaryKey === "errors";
+      return {
+        time: String(r[timeKey] ?? i),
+        ...(isFiniteNumber(rawTotal) ? { total: rawTotal } : {}),
+        ...(isErr && isFiniteNumber(rawPrimary)
+          ? { errors: rawPrimary }
+          : isFiniteNumber(rawErrors)
+            ? { errors: rawErrors }
+            : {}),
+        ...(!isErr && isFiniteNumber(rawPrimary)
+          ? { errorRate: rawPrimary }
+          : isFiniteNumber(rawRate)
+            ? { errorRate: rawRate }
+            : {})
+      };
+    });
+    const slo = computeSloBurnMetrics(samples, {
+      ...(spec.sloTarget !== undefined ? { sloTarget: spec.sloTarget } : {}),
+      ...(spec.fastBurnThreshold !== undefined ? { fastBurnThreshold: spec.fastBurnThreshold } : {}),
+      ...(spec.slowBurnThreshold !== undefined ? { slowBurnThreshold: spec.slowBurnThreshold } : {})
+    });
+
+    const pts = slo.points;
+    const topH = (h - 4) * 0.55;
+    const botTop = 2 + topH + 2;
+    const botH = h - 2 - botTop;
+    const maxBurn = Math.max(slo.fastBurnThreshold * 1.15, slo.peakBurnRate * 1.05, 2);
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i]!;
+      const p1 = pts[i + 1]!;
+      const x0 = 2 + (i / Math.max(1, pts.length - 1)) * (w - 5);
+      const x1 = 2 + ((i + 1) / Math.max(1, pts.length - 1)) * (w - 5);
+      const by0 = 2 + (1 - p0.remainingBudgetPct / 100) * topH;
+      const by1 = 2 + (1 - p1.remainingBudgetPct / 100) * topH;
+      canvas.drawLine(x0, by0, x1, by1);
+
+      const ry0 = botTop + (1 - Math.min(1, p0.burnRate / maxBurn)) * botH;
+      const ry1 = botTop + (1 - Math.min(1, p1.burnRate / maxBurn)) * botH;
+      canvas.drawLine(x0, ry0, x1, ry1);
+    }
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    SLO ${Number((slo.sloTarget * 100).toFixed(3))}% [${slo.status.toUpperCase()}]: ${slo.finalRemainingBudgetPct.toFixed(1)}% left · Burn=${slo.currentBurnRate.toFixed(2)}x (peak ${slo.peakBurnRate.toFixed(2)}x)`
     ].join("\n");
   }
 

@@ -78,6 +78,9 @@ import {
   computeRocPrMetrics,
   computeCalibrationBins,
   computeConfusionMatrixSummary,
+  computeHorizonBands,
+  computeQuantileHeatmap,
+  computeSloBurnMetrics,
   type TopoJsonTopology
 } from "@glimmercn/primitives";
 
@@ -660,5 +663,60 @@ describe("@glimmercn/primitives", () => {
     expect(cm.accuracy).toBeCloseTo(0.92, 4);
     expect(cm.macroF1).toBeGreaterThan(0.91);
     expect(cm.topErrors[0]).toEqual({ actual: "Cat", predicted: "Dog", count: 5 });
+  });
+
+  it("computes folded horizon bands, tail-latency quantile heatmaps, and SLO error-budget burn metrics (Waves 68–70)", () => {
+    const hb = computeHorizonBands([-30, -10, 0, 10, 25, 30], { bands: 3, baseline: 0 });
+    expect(hb.bands).toBe(3);
+    expect(hb.baselineValue).toBe(0);
+    expect(hb.maxMagnitude).toBe(30);
+    expect(hb.bandStep).toBe(10);
+    // -30 saturates all 3 negative bands; +25 saturates 2 positive bands and fills 0.5 of band 3
+    expect(hb.negativeBands[0]![0]).toBeCloseTo(1, 5);
+    expect(hb.negativeBands[2]![0]).toBeCloseTo(1, 5);
+    expect(hb.positiveBands[0]![4]).toBeCloseTo(1, 5);
+    expect(hb.positiveBands[1]![4]).toBeCloseTo(1, 5);
+    expect(hb.positiveBands[2]![4]).toBeCloseTo(0.5, 5);
+
+    const qh = computeQuantileHeatmap(
+      [
+        { time: "10:00", latency: 15, count: 90 },
+        { time: "10:00", latency: 80, count: 9 },
+        { time: "10:00", latency: 420, count: 1 },
+        { time: "10:05", latency: 20, count: 80 },
+        { time: "10:05", latency: 150, count: 15 },
+        { time: "10:05", latency: 600, count: 5 }
+      ],
+      { buckets: 8, scale: "log" }
+    );
+    expect(qh.scale).toBe("log");
+    expect(qh.times).toEqual(["10:00", "10:05"]);
+    expect(qh.bucketEdges).toHaveLength(9);
+    expect(qh.overallP50).toBeLessThan(qh.overallP95);
+    expect(qh.overallP95).toBeLessThan(qh.overallP99);
+    expect(qh.slices[1]!.p99).toBe(600);
+
+    const sloHealthy = computeSloBurnMetrics(
+      [
+        { time: "t0", errorRate: 0.0002, total: 100_000 },
+        { time: "t1", errorRate: 0.0003, total: 100_000 }
+      ],
+      { sloTarget: 0.999 }
+    );
+    expect(sloHealthy.status).toBe("healthy");
+    expect(sloHealthy.breached).toBe(false);
+    expect(sloHealthy.finalRemainingBudgetPct).toBeGreaterThan(70);
+
+    const sloBreached = computeSloBurnMetrics(
+      [
+        { time: "t0", errorRate: 0.0005, total: 100_000 },
+        { time: "t1", errorRate: 0.02, total: 100_000 }
+      ],
+      { sloTarget: 0.999 }
+    );
+    expect(sloBreached.status).toBe("exhausted");
+    expect(sloBreached.breached).toBe(true);
+    expect(sloBreached.breachTime).toBe("t1");
+    expect(sloBreached.peakBurnRate).toBeCloseTo(20, 2);
   });
 });

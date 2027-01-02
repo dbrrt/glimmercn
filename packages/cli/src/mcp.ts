@@ -1,13 +1,16 @@
 import {
+  diffChartDigests,
+  diffChartSpecs,
   formatDigestMarkdown,
   getChartSpecJsonSchema,
   parseStreamingChartSpec,
   profileDataset,
   specToTsx,
   validateChartSpec,
+  type ChartDigest,
   type ChartSpec
 } from "@glimmercn/digest";
-import { PREVIEW_FIXTURES } from "@glimmercn/digest/fixtures";
+import { PREVIEW_FIXTURES, getPreviewFixture } from "@glimmercn/digest/fixtures";
 import {
   extractDigestsFromHtml,
   previewFixture,
@@ -19,7 +22,8 @@ export interface McpToolDefinition {
     | "glimmer_validate_spec"
     | "glimmer_preview_chart"
     | "glimmer_inspect_dom"
-    | "glimmer_recommend_chart";
+    | "glimmer_recommend_chart"
+    | "glimmer_diff_charts";
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
 }
@@ -126,6 +130,40 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         intent: {
           type: "string",
           description: "Optional analytical goal (e.g. 'trend over time', 'part-to-whole', 'distribution', 'correlation')"
+        }
+      }
+    }
+  },
+  {
+    name: "glimmer_diff_charts",
+    description:
+      "Computes an algebraic structural + statistical semantic diff between two Glimmer ChartSpecs, fixture IDs, or ChartDigests (reporting mean/peak shifts, trend reversals, new outliers, encoding edits, and observability/SLO transitions).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prevSpec: {
+          type: "object",
+          description: "Baseline ChartSpec JSON object"
+        },
+        nextSpec: {
+          type: "object",
+          description: "Updated ChartSpec JSON object"
+        },
+        prevFixtureId: {
+          type: "string",
+          description: "Optional baseline fixture ID instead of prevSpec"
+        },
+        nextFixtureId: {
+          type: "string",
+          description: "Optional updated fixture ID instead of nextSpec"
+        },
+        prevDigest: {
+          type: "object",
+          description: "Optional baseline ChartDigest when diffing already-extracted DOM digests"
+        },
+        nextDigest: {
+          type: "object",
+          description: "Optional updated ChartDigest when diffing already-extracted DOM digests"
         }
       }
     }
@@ -291,6 +329,38 @@ export async function callMcpTool(
               ]
             : []
       };
+    }
+
+    case "glimmer_diff_charts": {
+      if (args.prevDigest && typeof args.prevDigest === "object" && args.nextDigest && typeof args.nextDigest === "object") {
+        const diff = diffChartDigests(
+          args.prevDigest as ChartDigest,
+          args.nextDigest as ChartDigest
+        );
+        return { ...diff };
+      }
+
+      const prevSpec =
+        args.prevSpec && typeof args.prevSpec === "object"
+          ? (args.prevSpec as ChartSpec<Record<string, unknown>>)
+          : typeof args.prevFixtureId === "string"
+            ? getPreviewFixture(args.prevFixtureId)?.spec
+            : undefined;
+      const nextSpec =
+        args.nextSpec && typeof args.nextSpec === "object"
+          ? (args.nextSpec as ChartSpec<Record<string, unknown>>)
+          : typeof args.nextFixtureId === "string"
+            ? getPreviewFixture(args.nextFixtureId)?.spec
+            : undefined;
+
+      if (!prevSpec || !nextSpec) {
+        throw new Error(
+          "glimmer_diff_charts requires either ('prevSpec' and 'nextSpec'), ('prevFixtureId' and 'nextFixtureId'), or ('prevDigest' and 'nextDigest')."
+        );
+      }
+
+      const specDiff = diffChartSpecs(prevSpec, nextSpec);
+      return { ...specDiff };
     }
 
     default:

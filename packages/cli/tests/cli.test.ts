@@ -154,9 +154,10 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
       "glimmer_validate_spec",
       "glimmer_preview_chart",
       "glimmer_inspect_dom",
-      "glimmer_recommend_chart"
+      "glimmer_recommend_chart",
+      "glimmer_diff_charts"
     ]);
-    expect((listResp?.result as { tools: unknown[] }).tools).toHaveLength(4);
+    expect((listResp?.result as { tools: unknown[] }).tools).toHaveLength(5);
 
     // 1. glimmer_validate_spec (self-healing typo 'revnue' -> 'revenue')
     const validateResp = await handleMcpRequest({
@@ -261,6 +262,46 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
     expect(recSpec.kind).toBe("cartesian");
     expect(recSpec.series[0]?.mark).toBe("bar");
     expect((recOut.antiPatternsAvoided as string[]).length).toBeGreaterThan(0);
+
+    // 5. glimmer_diff_charts across baseline and updated specs
+    const diffResp = await handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: {
+        name: "glimmer_diff_charts",
+        arguments: {
+          prevSpec: {
+            kind: "cartesian",
+            title: "Q3 Revenue",
+            data: [
+              { month: "Jul", revenue: 100 },
+              { month: "Aug", revenue: 110 },
+              { month: "Sep", revenue: 120 }
+            ],
+            x: { field: "month" },
+            series: [{ id: "revenue", mark: "line", key: "revenue" }]
+          },
+          nextSpec: {
+            kind: "cartesian",
+            title: "Q4 Revenue",
+            data: [
+              { month: "Oct", revenue: 150 },
+              { month: "Nov", revenue: 240 },
+              { month: "Dec", revenue: 260 }
+            ],
+            x: { field: "month" },
+            series: [{ id: "revenue", mark: "area", key: "revenue" }]
+          }
+        }
+      }
+    });
+    const diffOut = (diffResp?.result as { structuredContent: Record<string, unknown> })
+      .structuredContent;
+    expect(diffOut.titleChanged).toBe(true);
+    expect(diffOut.domainChanged).toBe(true);
+    expect(String(diffOut.summary)).toContain("revenue");
+    expect(String(diffOut.markdown)).toContain("### Semantic Chart Diff");
   });
 
   it("renders dedicated 2x4 Braille terminal plots across ECharts 2D, Custom, v6, Extension, and ECharts-GL 3D kinds", () => {
@@ -464,5 +505,17 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
     });
     expect(cmBraille).toContain("Confusion Matrix (2×2):");
     expect(/[\u2801-\u28ff]/.test(cmBraille)).toBe(true);
+
+    // Waves 68–70: Observability & SRE Braille renders
+    for (const fixId of [
+      "horizon-fleet-cpu",
+      "event-strip-incidents",
+      "quantile-heatmap-latency",
+      "slo-burn-checkout"
+    ]) {
+      const obsSnap = previewFixture(fixId);
+      expect(obsSnap.digest.status, fixId).toBe("ready");
+      expect(/[\u2801-\u28ff]/.test(obsSnap.braille), `${fixId} braille`).toBe(true);
+    }
   });
 });

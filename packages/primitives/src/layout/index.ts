@@ -2635,4 +2635,452 @@ export function computeConfusionMatrixSummary(
   };
 }
 
+/* ============================================================================
+ * Waves 68 & 70: Observability & SRE Telemetry Primitives
+ * (Horizon Folded Bands, Tail-Latency Quantile Heatmap, SLO Error-Budget Burn)
+ * ========================================================================== */
+
+export interface HorizonBandsOptions {
+  readonly bands?: number;
+  readonly baseline?: number | "mean";
+  readonly maxMagnitude?: number;
+}
+
+export interface HorizonBandsResult {
+  readonly bands: number;
+  readonly baselineValue: number;
+  readonly maxMagnitude: number;
+  readonly bandStep: number;
+  readonly positiveBands: readonly (readonly number[])[];
+  readonly negativeBands: readonly (readonly number[])[];
+  readonly min: number;
+  readonly max: number;
+}
+
+export function computeHorizonBands(
+  values: readonly number[],
+  options?: HorizonBandsOptions
+): HorizonBandsResult {
+  const bandCount = Math.max(1, Math.min(8, Math.round(options?.bands ?? 3)));
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) {
+    return {
+      bands: bandCount,
+      baselineValue: 0,
+      maxMagnitude: 1,
+      bandStep: 1 / bandCount,
+      positiveBands: Array.from({ length: bandCount }, () => values.map(() => 0)),
+      negativeBands: Array.from({ length: bandCount }, () => values.map(() => 0)),
+      min: 0,
+      max: 0
+    };
+  }
+
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  const baselineValue =
+    options?.baseline === "mean"
+      ? finite.reduce((acc, v) => acc + v, 0) / finite.length
+      : typeof options?.baseline === "number" && Number.isFinite(options.baseline)
+        ? options.baseline
+        : 0;
+
+  let computedMag = 0;
+  for (const v of finite) {
+    const dev = Math.abs(v - baselineValue);
+    if (dev > computedMag) computedMag = dev;
+  }
+  const maxMagnitude = Math.max(
+    1e-9,
+    typeof options?.maxMagnitude === "number" && options.maxMagnitude > 0
+      ? options.maxMagnitude
+      : computedMag || 1
+  );
+  const bandStep = maxMagnitude / bandCount;
+
+  const positiveBands: number[][] = Array.from({ length: bandCount }, () => []);
+  const negativeBands: number[][] = Array.from({ length: bandCount }, () => []);
+
+  for (const raw of values) {
+    const v = Number.isFinite(raw) ? raw : baselineValue;
+    const delta = v - baselineValue;
+    for (let b = 0; b < bandCount; b++) {
+      if (delta > 0) {
+        const fill = Math.max(0, Math.min(1, (delta - b * bandStep) / bandStep));
+        positiveBands[b]!.push(fill);
+        negativeBands[b]!.push(0);
+      } else if (delta < 0) {
+        const fill = Math.max(0, Math.min(1, (-delta - b * bandStep) / bandStep));
+        positiveBands[b]!.push(0);
+        negativeBands[b]!.push(fill);
+      } else {
+        positiveBands[b]!.push(0);
+        negativeBands[b]!.push(0);
+      }
+    }
+  }
+
+  return {
+    bands: bandCount,
+    baselineValue,
+    maxMagnitude,
+    bandStep,
+    positiveBands,
+    negativeBands,
+    min,
+    max
+  };
+}
+
+export interface QuantileLatencySample {
+  readonly time: string;
+  readonly latency: number;
+  readonly count?: number;
+}
+
+export interface QuantileHeatmapCell {
+  readonly timeIndex: number;
+  readonly time: string;
+  readonly bucketIndex: number;
+  readonly bucketLow: number;
+  readonly bucketHigh: number;
+  readonly count: number;
+  readonly normalizedDensity: number;
+}
+
+export interface QuantileSlicePercentiles {
+  readonly timeIndex: number;
+  readonly time: string;
+  readonly count: number;
+  readonly p50: number;
+  readonly p95: number;
+  readonly p99: number;
+}
+
+export interface QuantileHeatmapResult {
+  readonly times: readonly string[];
+  readonly bucketEdges: readonly number[];
+  readonly scale: "linear" | "log";
+  readonly minLatency: number;
+  readonly maxLatency: number;
+  readonly maxCellCount: number;
+  readonly cells: readonly QuantileHeatmapCell[];
+  readonly slices: readonly QuantileSlicePercentiles[];
+  readonly overallP50: number;
+  readonly overallP95: number;
+  readonly overallP99: number;
+  /** Maps a latency value into normalized `[0..1]` bucket coordinate (0 = bottom, 1 = top). */
+  readonly normalizeLatency: (latency: number) => number;
+}
+
+function weightedQuantile(
+  sorted: readonly { readonly value: number; readonly weight: number }[],
+  q: number
+): number {
+  if (sorted.length === 0) return 0;
+  let totalWeight = 0;
+  for (const item of sorted) totalWeight += item.weight;
+  if (totalWeight <= 0) return sorted[0]!.value;
+  const target = q * totalWeight;
+  let acc = 0;
+  for (const item of sorted) {
+    acc += item.weight;
+    if (acc >= target) return item.value;
+  }
+  return sorted[sorted.length - 1]!.value;
+}
+
+export function computeQuantileHeatmap(
+  samples: readonly QuantileLatencySample[],
+  options?: { readonly buckets?: number; readonly scale?: "linear" | "log" }
+): QuantileHeatmapResult {
+  const bucketCount = Math.max(4, Math.min(32, Math.round(options?.buckets ?? 12)));
+  const valid = samples.filter(
+    (s) => Number.isFinite(s.latency) && (s.count === undefined || (Number.isFinite(s.count) && s.count >= 0))
+  );
+
+  if (valid.length === 0) {
+    const edges = Array.from({ length: bucketCount + 1 }, (_, i) => i);
+    return {
+      times: [],
+      bucketEdges: edges,
+      scale: options?.scale ?? "log",
+      minLatency: 0,
+      maxLatency: 1,
+      maxCellCount: 0,
+      cells: [],
+      slices: [],
+      overallP50: 0,
+      overallP95: 0,
+      overallP99: 0,
+      normalizeLatency: () => 0
+    };
+  }
+
+  let rawMin = Infinity;
+  let rawMax = -Infinity;
+  const times: string[] = [];
+  const byTime = new Map<string, { value: number; weight: number }[]>();
+  const allWeighted: { value: number; weight: number }[] = [];
+
+  for (const s of valid) {
+    const w = s.count !== undefined ? s.count : 1;
+    if (w <= 0) continue;
+    if (!byTime.has(s.time)) {
+      times.push(s.time);
+      byTime.set(s.time, []);
+    }
+    byTime.get(s.time)!.push({ value: s.latency, weight: w });
+    allWeighted.push({ value: s.latency, weight: w });
+    if (s.latency < rawMin) rawMin = s.latency;
+    if (s.latency > rawMax) rawMax = s.latency;
+  }
+
+  if (times.length === 0) {
+    const edges = Array.from({ length: bucketCount + 1 }, (_, i) => i);
+    return {
+      times: [],
+      bucketEdges: edges,
+      scale: options?.scale ?? "log",
+      minLatency: 0,
+      maxLatency: 1,
+      maxCellCount: 0,
+      cells: [],
+      slices: [],
+      overallP50: 0,
+      overallP95: 0,
+      overallP99: 0,
+      normalizeLatency: () => 0
+    };
+  }
+
+  const canUseLog = (options?.scale ?? "log") === "log" && rawMin > 0;
+  const scale: "linear" | "log" = canUseLog ? "log" : "linear";
+  const minLatency = canUseLog ? Math.max(1e-3, rawMin * 0.95) : Math.min(0, rawMin);
+  const maxLatency =
+    rawMax <= minLatency ? (canUseLog ? minLatency * 10 : minLatency + 1) : rawMax * 1.02;
+
+  const logMin = canUseLog ? Math.log(minLatency) : 0;
+  const logMax = canUseLog ? Math.log(maxLatency) : 1;
+
+  const normalizeLatency = (lat: number): number => {
+    if (!Number.isFinite(lat)) return 0;
+    if (scale === "log") {
+      const clamped = Math.max(minLatency, Math.min(maxLatency, lat));
+      return (Math.log(clamped) - logMin) / Math.max(1e-9, logMax - logMin);
+    }
+    return Math.max(0, Math.min(1, (lat - minLatency) / Math.max(1e-9, maxLatency - minLatency)));
+  };
+
+  const bucketEdges: number[] = [];
+  for (let b = 0; b <= bucketCount; b++) {
+    const t = b / bucketCount;
+    if (scale === "log") {
+      bucketEdges.push(Math.exp(logMin + t * (logMax - logMin)));
+    } else {
+      bucketEdges.push(minLatency + t * (maxLatency - minLatency));
+    }
+  }
+
+  const rawCounts: number[][] = times.map(() => Array.from({ length: bucketCount }, () => 0));
+  let maxCellCount = 0;
+  const slices: QuantileSlicePercentiles[] = [];
+
+  times.forEach((tm, tIdx) => {
+    const items = byTime.get(tm) ?? [];
+    items.sort((a, b) => a.value - b.value);
+    let sliceTotal = 0;
+    for (const it of items) {
+      sliceTotal += it.weight;
+      const norm = normalizeLatency(it.value);
+      const bIdx = Math.max(0, Math.min(bucketCount - 1, Math.floor(norm * bucketCount)));
+      const nextVal = (rawCounts[tIdx]![bIdx] ?? 0) + it.weight;
+      rawCounts[tIdx]![bIdx] = nextVal;
+      if (nextVal > maxCellCount) maxCellCount = nextVal;
+    }
+    slices.push({
+      timeIndex: tIdx,
+      time: tm,
+      count: sliceTotal,
+      p50: Number(weightedQuantile(items, 0.5).toFixed(3)),
+      p95: Number(weightedQuantile(items, 0.95).toFixed(3)),
+      p99: Number(weightedQuantile(items, 0.99).toFixed(3))
+    });
+  });
+
+  const cells: QuantileHeatmapCell[] = [];
+  times.forEach((tm, tIdx) => {
+    for (let b = 0; b < bucketCount; b++) {
+      const cnt = rawCounts[tIdx]![b] ?? 0;
+      cells.push({
+        timeIndex: tIdx,
+        time: tm,
+        bucketIndex: b,
+        bucketLow: bucketEdges[b]!,
+        bucketHigh: bucketEdges[b + 1]!,
+        count: cnt,
+        normalizedDensity: maxCellCount > 0 ? cnt / maxCellCount : 0
+      });
+    }
+  });
+
+  allWeighted.sort((a, b) => a.value - b.value);
+
+  return {
+    times,
+    bucketEdges,
+    scale,
+    minLatency,
+    maxLatency,
+    maxCellCount,
+    cells,
+    slices,
+    overallP50: Number(weightedQuantile(allWeighted, 0.5).toFixed(3)),
+    overallP95: Number(weightedQuantile(allWeighted, 0.95).toFixed(3)),
+    overallP99: Number(weightedQuantile(allWeighted, 0.99).toFixed(3)),
+    normalizeLatency
+  };
+}
+
+export interface SloBurnSampleInput {
+  readonly time: string;
+  readonly total?: number;
+  readonly errors?: number;
+  readonly errorRate?: number;
+}
+
+export interface SloBurnPoint {
+  readonly index: number;
+  readonly time: string;
+  readonly errorRate: number;
+  readonly burnRate: number;
+  readonly remainingBudgetPct: number;
+}
+
+export type SloHealthStatus = "healthy" | "warning" | "critical" | "exhausted";
+
+export interface SloBurnMetricsResult {
+  readonly sloTarget: number;
+  readonly allowedErrorRate: number;
+  readonly fastBurnThreshold: number;
+  readonly slowBurnThreshold: number;
+  readonly points: readonly SloBurnPoint[];
+  readonly finalRemainingBudgetPct: number;
+  readonly peakBurnRate: number;
+  readonly currentBurnRate: number;
+  readonly breached: boolean;
+  readonly breachTime: string | null;
+  readonly status: SloHealthStatus;
+}
+
+export function computeSloBurnMetrics(
+  inputs: readonly SloBurnSampleInput[],
+  options?: {
+    readonly sloTarget?: number;
+    readonly fastBurnThreshold?: number;
+    readonly slowBurnThreshold?: number;
+  }
+): SloBurnMetricsResult {
+  const rawTarget = options?.sloTarget ?? 0.999;
+  // Normalize percentage input like 99.9 -> 0.999
+  const normalizedTarget = rawTarget > 1 ? rawTarget / 100 : rawTarget;
+  const sloTarget = Math.max(0.5, Math.min(0.999999, normalizedTarget));
+  const allowedErrorRate = Math.max(1e-7, 1 - sloTarget);
+  const fastBurnThreshold = options?.fastBurnThreshold ?? 14.4;
+  const slowBurnThreshold = options?.slowBurnThreshold ?? 6;
+
+  if (inputs.length === 0) {
+    return {
+      sloTarget,
+      allowedErrorRate,
+      fastBurnThreshold,
+      slowBurnThreshold,
+      points: [],
+      finalRemainingBudgetPct: 100,
+      peakBurnRate: 0,
+      currentBurnRate: 0,
+      breached: false,
+      breachTime: null,
+      status: "healthy"
+    };
+  }
+
+  const parsed = inputs.map((row) => {
+    const total =
+      typeof row.total === "number" && Number.isFinite(row.total) && row.total > 0
+        ? row.total
+        : 10_000;
+    const errRate =
+      typeof row.errorRate === "number" && Number.isFinite(row.errorRate)
+        ? Math.max(0, Math.min(1, row.errorRate > 1 ? row.errorRate / 100 : row.errorRate))
+        : typeof row.errors === "number" && Number.isFinite(row.errors)
+          ? Math.max(0, Math.min(1, row.errors / total))
+          : 0;
+    const errors =
+      typeof row.errors === "number" && Number.isFinite(row.errors)
+        ? Math.max(0, row.errors)
+        : errRate * total;
+    return { time: row.time, total, errors, errorRate: errRate };
+  });
+
+  const windowTotalRequests = parsed.reduce((acc, r) => acc + r.total, 0);
+  const totalErrorBudget = Math.max(1e-9, windowTotalRequests * allowedErrorRate);
+
+  let cumulativeErrors = 0;
+  let peakBurnRate = 0;
+  let breachTime: string | null = null;
+  const points: SloBurnPoint[] = [];
+
+  parsed.forEach((p, idx) => {
+    cumulativeErrors += p.errors;
+    const burnRate = Number((p.errorRate / allowedErrorRate).toFixed(3));
+    if (burnRate > peakBurnRate) peakBurnRate = burnRate;
+    const consumedFrac = cumulativeErrors / totalErrorBudget;
+    const remainingBudgetPct = Number(Math.max(0, (1 - consumedFrac) * 100).toFixed(2));
+    if (remainingBudgetPct <= 0 && breachTime === null) {
+      breachTime = p.time;
+    }
+    points.push({
+      index: idx,
+      time: p.time,
+      errorRate: Number(p.errorRate.toFixed(6)),
+      burnRate,
+      remainingBudgetPct
+    });
+  });
+
+  const last = points[points.length - 1]!;
+  const finalRemainingBudgetPct = last.remainingBudgetPct;
+  const currentBurnRate = last.burnRate;
+  const breached = finalRemainingBudgetPct <= 0;
+
+  let status: SloHealthStatus = "healthy";
+  if (breached) {
+    status = "exhausted";
+  } else if (currentBurnRate >= fastBurnThreshold || finalRemainingBudgetPct < 15) {
+    status = "critical";
+  } else if (
+    currentBurnRate >= slowBurnThreshold ||
+    peakBurnRate >= fastBurnThreshold ||
+    finalRemainingBudgetPct < 40
+  ) {
+    status = "warning";
+  }
+
+  return {
+    sloTarget,
+    allowedErrorRate,
+    fastBurnThreshold,
+    slowBurnThreshold,
+    points,
+    finalRemainingBudgetPct,
+    peakBurnRate,
+    currentBurnRate,
+    breached,
+    breachTime,
+    status
+  };
+}
+
+
 

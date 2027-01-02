@@ -145,7 +145,14 @@ import {
   ExecutionGraph,
   RocPrChart,
   CalibrationChart,
-  ConfusionMatrix
+  ConfusionMatrix,
+  HorizonChart,
+  EventStrip,
+  StatusTimelineChart,
+  QuantileHeatmap,
+  SloBurnChart,
+  DataStory,
+  StoryStep
 } from "@glimmercn/react";
 import type { TopoJsonTopology } from "@glimmercn/primitives";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
@@ -2817,5 +2824,194 @@ describe("@glimmercn/react", () => {
       ).not.toBeNull();
       cleanup();
     }
+  });
+
+  it("renders Waves 68–73 Observability & SRE charts and interactive <DataStory> with semantic step transitions", () => {
+    const obsCases: readonly {
+      expectedKind: string;
+      element: React.ReactElement;
+      checkDigest: (digest: ChartDigest) => void;
+    }[] = [
+      {
+        expectedKind: "horizon",
+        element: (
+          <HorizonChart
+            title="Fleet CPU Horizon"
+            data={[
+              { time: "10:00", api: 8, router: -12 },
+              { time: "10:05", api: 24, router: -22 },
+              { time: "10:10", api: -6, router: 18 }
+            ]}
+            xField="time"
+            fields={["api", "router"]}
+            bands={3}
+            width={640}
+            height={220}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.observability?.horizonBands).toBe(3);
+          expect(d.observability?.horizonMaxMagnitude).toBe(24);
+        }
+      },
+      {
+        expectedKind: "eventStrip",
+        element: (
+          <StatusTimelineChart
+            title="Incident & Deploy Strip"
+            data={[
+              { start: 2, end: 6, lane: "api", severity: "info", label: "Deploy v2" },
+              { start: 10, end: 22, lane: "llm", severity: "critical", label: "429 Outage" }
+            ]}
+            startField="start"
+            endField="end"
+            laneField="lane"
+            severityField="severity"
+            width={640}
+            height={220}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.observability?.eventCount).toBe(2);
+          expect(d.observability?.laneCount).toBe(2);
+          expect(d.observability?.severityCounts?.critical).toBe(1);
+        }
+      },
+      {
+        expectedKind: "quantileHeatmap",
+        element: (
+          <QuantileHeatmap
+            title="Inference Tail Latency"
+            data={[
+              { time: "10:00", latency: 18, count: 120 },
+              { time: "10:00", latency: 210, count: 10 },
+              { time: "10:05", latency: 24, count: 110 },
+              { time: "10:05", latency: 480, count: 14 }
+            ]}
+            xField="time"
+            latencyField="latency"
+            countField="count"
+            buckets={8}
+            scale="log"
+            width={640}
+            height={280}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.observability?.p99).toBeGreaterThan(d.observability?.p50 ?? 0);
+          expect(d.observability?.quantileScale).toBe("log");
+        }
+      },
+      {
+        expectedKind: "sloBurn",
+        element: (
+          <SloBurnChart
+            title="Checkout 99.9% SLO Burn"
+            data={[
+              { time: "00:00", errorRate: 0.0003, total: 80_000 },
+              { time: "06:00", errorRate: 0.018, total: 120_000 },
+              { time: "12:00", errorRate: 0.001, total: 90_000 }
+            ]}
+            xField="time"
+            errorRateField="errorRate"
+            totalField="total"
+            sloTarget={0.999}
+            width={640}
+            height={300}
+          />
+        ),
+        checkDigest: (d) => {
+          expect(d.observability?.sloTarget).toBeCloseTo(0.999, 4);
+          expect(d.observability?.peakBurnRate).toBeGreaterThan(14.4);
+          expect(d.observability?.sloStatus).toBe("exhausted");
+        }
+      }
+    ];
+
+    for (const c of obsCases) {
+      const directView = render(c.element);
+      const rootEl = directView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`);
+      expect(rootEl, `${c.expectedKind} direct root`).not.toBeNull();
+      expect(
+        directView.container.querySelectorAll("[data-glimmer-role='datum']").length,
+        `${c.expectedKind} datum count`
+      ).toBeGreaterThan(0);
+
+      const digest = extractDigestFromElement(rootEl!) as ChartDigest;
+      expect(digest.kind).toBe(c.expectedKind);
+      expect(digest.status).toBe("ready");
+      c.checkDigest(digest);
+      cleanup();
+
+      const extracted = extractChartSpec(c.element);
+      expect(extracted, `${c.expectedKind} extracted spec`).not.toBeNull();
+      expect(extracted?.kind).toBe(c.expectedKind);
+
+      const specView = render(<Chart spec={extracted!} width={560} height={260} />);
+      expect(
+        specView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`),
+        `${c.expectedKind} via <Chart spec>`
+      ).not.toBeNull();
+      cleanup();
+    }
+
+    // Wave 72–73: <DataStory> + <StoryStep> interactive narrative & semantic diff transitions
+    const storyView = render(
+      <DataStory
+        id="sre-story"
+        title="SRE Incident Postmortem"
+        subtitle="Baseline vs Saturation"
+        height={260}
+      >
+        <StoryStep
+          id="nominal"
+          title="Nominal Baseline"
+          callout="Healthy 0.3x burn before deploy."
+          highlightValues={["0.3x"]}
+        >
+          <SloBurnChart
+            title="Baseline SLO"
+            data={[
+              { time: "00:00", errorRate: 0.0002, total: 80_000 },
+              { time: "04:00", errorRate: 0.0003, total: 80_000 }
+            ]}
+            xField="time"
+            errorRateField="errorRate"
+            totalField="total"
+          />
+        </StoryStep>
+        <StoryStep
+          id="breach"
+          title="Fast Burn Breach"
+          callout="18x fast burn exhausted error budget."
+          highlightValues={["18x burn"]}
+        >
+          <EventStrip
+            title="Incident Spans"
+            data={[
+              { start: 0, end: 15, lane: "checkout", severity: "critical", label: "DB Pool Exhausted" }
+            ]}
+          />
+        </StoryStep>
+      </DataStory>
+    );
+
+    const storyRoot = storyView.container.querySelector("[data-glimmer-story='true']");
+    expect(storyRoot).not.toBeNull();
+    expect(storyRoot?.getAttribute("data-glimmer-story-step")).toBe("nominal");
+    expect(storyView.container.querySelector("[data-glimmer-kind='sloBurn']")).not.toBeNull();
+
+    const storyScript = storyView.container.querySelector("script[data-glimmer-story-digest='true']");
+    expect(storyScript).not.toBeNull();
+    const parsedStoryDigest = JSON.parse(storyScript!.innerHTML) as { stepCount: number };
+    expect(parsedStoryDigest.stepCount).toBe(2);
+
+    // Advance to Step 2 via Next button and verify chart swap + transition diff banner
+    fireEvent.click(storyView.container.querySelector("[data-glimmer-story-nav='next']")!);
+    expect(storyRoot?.getAttribute("data-glimmer-story-step")).toBe("breach");
+    expect(storyView.container.querySelector("[data-glimmer-kind='eventStrip']")).not.toBeNull();
+    expect(
+      storyView.container.querySelector("[data-glimmer-role='story-transition-diff']")?.textContent
+    ).toContain("kind changed sloBurn → eventStrip");
   });
 });

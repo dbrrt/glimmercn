@@ -3,6 +3,9 @@ import {
   PREVIEW_FIXTURES,
   computeChartDigest,
   computeDashboardDigest,
+  computeDataStoryDigest,
+  diffChartDigests,
+  diffChartSpecs,
   formatDigestMarkdown,
   getChartSpecJsonSchema,
   getPreviewFixture,
@@ -356,5 +359,78 @@ describe("@glimmercn/digest", () => {
       const tsx = specToTsx(fixture!.spec);
       expect(tsx).toContain(check.expectedTsxTag);
     }
+  });
+
+  it("validates Waves 68–73 observability kinds, diffChartSpecs, and computeDataStoryDigest", () => {
+    const schema = getChartSpecJsonSchema() as {
+      properties: { kind: { enum: string[] } };
+    };
+    for (const k of ["horizon", "eventStrip", "quantileHeatmap", "sloBurn"]) {
+      expect(schema.properties.kind.enum).toContain(k);
+    }
+
+    const obsFixtures = [
+      { id: "horizon-fleet-cpu", kind: "horizon", tag: "<HorizonChart" },
+      { id: "event-strip-incidents", kind: "eventStrip", tag: "<EventStrip" },
+      { id: "quantile-heatmap-latency", kind: "quantileHeatmap", tag: "<QuantileHeatmap" },
+      { id: "slo-burn-checkout", kind: "sloBurn", tag: "<SloBurnChart" }
+    ] as const;
+
+    for (const f of obsFixtures) {
+      const fix = getPreviewFixture(f.id);
+      expect(fix, f.id).toBeDefined();
+      expect(validateChartSpec(fix!.spec).valid).toBe(true);
+      const digest = computeChartDigest(fix!.spec);
+      expect(digest.kind).toBe(f.kind);
+      expect(digest.observability).toBeDefined();
+      expect(formatDigestMarkdown(digest)).toContain("**Observability**:");
+      expect(specToTsx(fix!.spec)).toContain(f.tag);
+    }
+
+    // Wave 73: diffChartSpecs & enriched diffChartDigests
+    const baselineSlo = {
+      ...getPreviewFixture("slo-burn-checkout")!.spec,
+      data: [
+        { time: "00:00", errorRate: 0.0002, total: 80_000 },
+        { time: "04:00", errorRate: 0.0003, total: 85_000 },
+        { time: "08:00", errorRate: 0.0004, total: 90_000 }
+      ]
+    };
+    const spikeSlo = getPreviewFixture("slo-burn-checkout")!.spec;
+    const specDiff = diffChartSpecs(baselineSlo, spikeSlo);
+    expect(specDiff.rowCountBefore).toBe(3);
+    expect(specDiff.rowCountAfter).toBe(6);
+    expect(specDiff.observabilityShift).toContain("SLO status");
+    expect(specDiff.markdown).toContain("### Semantic Chart Diff");
+    expect(diffChartDigests(specDiff.prevDigest, specDiff.nextDigest).summary).toContain(
+      "remaining budget"
+    );
+
+    // Wave 72: computeDataStoryDigest with multi-step narrative & transitions
+    const storyDigest = computeDataStoryDigest({
+      id: "incident-story",
+      title: "Checkout Incident Narrative",
+      subtitle: "Before and during saturation",
+      steps: [
+        {
+          id: "step-1",
+          title: "Nominal Window",
+          callout: "Error budget healthy at >95%.",
+          spec: baselineSlo
+        },
+        {
+          id: "step-2",
+          title: "Fast Burn Spike",
+          callout: "16.2x burn exhausted budget.",
+          spec: spikeSlo,
+          highlightValues: ["12:00"]
+        }
+      ]
+    });
+    expect(storyDigest.stepCount).toBe(2);
+    expect(storyDigest.steps[0]!.transitionFromPrev).toBeNull();
+    expect(storyDigest.steps[1]!.transitionFromPrev?.observabilityShift).toContain("SLO status");
+    expect(storyDigest.markdown).toContain("## Checkout Incident Narrative");
+    expect(storyDigest.markdown).toContain("**Transition**:");
   });
 });

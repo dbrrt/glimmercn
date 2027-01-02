@@ -2,7 +2,10 @@ import {
   computeCalibrationBins,
   computeConfusionMatrixSummary,
   computeGraphTopologyDigest,
+  computeHorizonBands,
+  computeQuantileHeatmap,
   computeRocPrMetrics,
+  computeSloBurnMetrics,
   contrastRatio,
   decodeTopoJson,
   downsampleLttb,
@@ -21,8 +24,11 @@ import {
   type GraphLinkInput,
   type GraphTopologyDigest,
   type OrgNodeInput,
+  type QuantileLatencySample,
   type RegressionModelType,
   type SankeyInput,
+  type SloBurnSampleInput,
+  type SloHealthStatus,
   type StackOffsetMode,
   type TilemapShape,
   type TopoJsonTopology,
@@ -162,7 +168,11 @@ export type ChartKind =
   | "dag"
   | "rocPr"
   | "calibration"
-  | "confusionMatrix";
+  | "confusionMatrix"
+  | "horizon"
+  | "eventStrip"
+  | "quantileHeatmap"
+  | "sloBurn";
 
 export type MarkType =
   | "line"
@@ -288,7 +298,11 @@ export type MarkType =
   | "dag"
   | "rocPr"
   | "calibration"
-  | "confusionMatrix";
+  | "confusionMatrix"
+  | "horizon"
+  | "eventStrip"
+  | "quantileHeatmap"
+  | "sloBurn";
 
 export type ScaleKind =
   | "linear"
@@ -482,6 +496,15 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly calibrationBins?: number;
   readonly confusionNormalize?: "none" | "row" | "total";
   readonly classLabels?: readonly string[];
+  readonly horizonBands?: number;
+  readonly horizonBaseline?: number | "mean";
+  readonly quantileBuckets?: number;
+  readonly quantileScale?: "linear" | "log";
+  readonly sloTarget?: number;
+  readonly fastBurnThreshold?: number;
+  readonly slowBurnThreshold?: number;
+  readonly eventSeverityField?: string;
+  readonly eventEndField?: string;
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -575,6 +598,27 @@ export interface MlEvaluationDigest {
   readonly macroF1?: number;
 }
 
+export interface ObservabilityDigest {
+  readonly horizonBands?: number;
+  readonly horizonBaseline?: number;
+  readonly horizonMaxMagnitude?: number;
+  readonly laneCount?: number;
+  readonly eventCount?: number;
+  readonly severityCounts?: Readonly<Record<string, number>>;
+  readonly p50?: number;
+  readonly p95?: number;
+  readonly p99?: number;
+  readonly quantileScale?: "linear" | "log";
+  readonly bucketCount?: number;
+  readonly sloTarget?: number;
+  readonly remainingBudgetPct?: number;
+  readonly currentBurnRate?: number;
+  readonly peakBurnRate?: number;
+  readonly breached?: boolean;
+  readonly breachTime?: string | null;
+  readonly sloStatus?: SloHealthStatus;
+}
+
 export interface ChartDigest {
   readonly schemaVersion: "1.0";
   readonly chartId: string;
@@ -590,6 +634,7 @@ export interface ChartDigest {
   readonly series: readonly SeriesDigest[];
   readonly topology?: GraphTopologyDigest;
   readonly mlMetrics?: MlEvaluationDigest;
+  readonly observability?: ObservabilityDigest;
   readonly diagnostics: readonly DiagnosticIssue[];
 }
 
@@ -880,7 +925,11 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "dag",
     "rocPr",
     "calibration",
-    "confusionMatrix"
+    "confusionMatrix",
+    "horizon",
+    "eventStrip",
+    "quantileHeatmap",
+    "sloBurn"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -1575,6 +1624,118 @@ export function computeChartDigest<T = Record<string, unknown>>(
     }
   }
 
+  let observability: ObservabilityDigest | undefined;
+  if (spec.kind === "horizon" && effectiveRows.length > 0) {
+    const allValues: number[] = [];
+    for (const s of effectiveSeries) {
+      for (let i = 0; i < effectiveRows.length; i++) {
+        const v = extractNumericValue(
+          effectiveRows[i] as unknown as T,
+          i,
+          s.key as SeriesEncoding<T>["key"]
+        );
+        if (isFiniteNumber(v)) allValues.push(v);
+      }
+    }
+    if (allValues.length > 0) {
+      const hb = computeHorizonBands(allValues, {
+        bands: spec.horizonBands ?? 3,
+        baseline: spec.horizonBaseline ?? 0
+      });
+      observability = {
+        horizonBands: hb.bands,
+        horizonBaseline: Number(hb.baselineValue.toFixed(3)),
+        horizonMaxMagnitude: Number(hb.maxMagnitude.toFixed(3))
+      };
+    }
+  } else if (spec.kind === "eventStrip" && effectiveRows.length > 0) {
+    const laneKey = effectiveSeries[0]?.yField ?? effectiveSeries[0]?.categoryKey ?? "lane";
+    const sevKey = spec.eventSeverityField ?? "severity";
+    const lanes = new Set<string>();
+    const severityCounts: Record<string, number> = {};
+    for (const r of effectiveRows) {
+      const ln = r[laneKey];
+      if (ln !== undefined && ln !== null) lanes.add(String(ln));
+      const sevRaw = r[sevKey] ?? r["status"] ?? "info";
+      const sev = String(sevRaw).toLowerCase();
+      severityCounts[sev] = (severityCounts[sev] ?? 0) + 1;
+    }
+    observability = {
+      laneCount: Math.max(1, lanes.size),
+      eventCount: effectiveRows.length,
+      severityCounts
+    };
+  } else if (spec.kind === "quantileHeatmap" && effectiveRows.length > 0) {
+    const timeKey = spec.x?.field ?? "time";
+    const latKey = typeof effectiveSeries[0]?.key === "string" ? effectiveSeries[0].key : "latency";
+    const countKey = effectiveSeries[0]?.sizeKey ?? "count";
+    const samples: QuantileLatencySample[] = [];
+    for (let i = 0; i < effectiveRows.length; i++) {
+      const r = effectiveRows[i]!;
+      const lat = r[latKey];
+      if (isFiniteNumber(lat)) {
+        const cnt = r[countKey];
+        samples.push({
+          time: String(r[timeKey] ?? i),
+          latency: lat,
+          ...(isFiniteNumber(cnt) ? { count: cnt } : {})
+        });
+      }
+    }
+    if (samples.length > 0) {
+      const qh = computeQuantileHeatmap(samples, {
+        buckets: spec.quantileBuckets ?? 12,
+        scale: spec.quantileScale ?? "log"
+      });
+      observability = {
+        p50: qh.overallP50,
+        p95: qh.overallP95,
+        p99: qh.overallP99,
+        quantileScale: qh.scale,
+        bucketCount: qh.bucketEdges.length - 1
+      };
+    }
+  } else if (spec.kind === "sloBurn" && effectiveRows.length > 0) {
+    const timeKey = spec.x?.field ?? "time";
+    const primaryKey = typeof effectiveSeries[0]?.key === "string" ? effectiveSeries[0].key : "errorRate";
+    const totalKey = effectiveSeries[0]?.sizeKey ?? "total";
+    const samples: SloBurnSampleInput[] = effectiveRows.map((r, i) => {
+      const rawPrimary = r[primaryKey];
+      const rawErrors = r["errors"];
+      const rawTotal = r[totalKey];
+      const rawRate = r["errorRate"];
+      const isErrorsField = primaryKey === "errors";
+      return {
+        time: String(r[timeKey] ?? i),
+        ...(isFiniteNumber(rawTotal) ? { total: rawTotal } : {}),
+        ...(isErrorsField && isFiniteNumber(rawPrimary)
+          ? { errors: rawPrimary }
+          : isFiniteNumber(rawErrors)
+            ? { errors: rawErrors }
+            : {}),
+        ...(!isErrorsField && isFiniteNumber(rawPrimary)
+          ? { errorRate: rawPrimary }
+          : isFiniteNumber(rawRate)
+            ? { errorRate: rawRate }
+            : {})
+      };
+    });
+    const slo = computeSloBurnMetrics(samples, {
+      ...(spec.sloTarget !== undefined ? { sloTarget: spec.sloTarget } : {}),
+      ...(spec.fastBurnThreshold !== undefined ? { fastBurnThreshold: spec.fastBurnThreshold } : {}),
+      ...(spec.slowBurnThreshold !== undefined ? { slowBurnThreshold: spec.slowBurnThreshold } : {})
+    });
+    observability = {
+      sloTarget: slo.sloTarget,
+      remainingBudgetPct: slo.finalRemainingBudgetPct,
+      currentBurnRate: slo.currentBurnRate,
+      peakBurnRate: slo.peakBurnRate,
+      breached: slo.breached,
+      breachTime: slo.breachTime,
+      sloStatus: slo.status
+    };
+  }
+
   // Build deterministic factual 1-2 sentence caption
   const titlePrefix = spec.title ? `${spec.title}: ` : "";
   let caption: string;
@@ -1597,6 +1758,29 @@ export function computeChartDigest<T = Record<string, unknown>>(
     caption =
       `${titlePrefix}Confusion matrix evaluation across ${effectiveRows.length} cells. ` +
       `Accuracy ${(mlMetrics.accuracy * 100).toFixed(1)}%, macro-F1 ${(mlMetrics.macroF1 ?? 0).toFixed(3)}.`;
+  } else if (spec.kind === "horizon" && observability?.horizonBands !== undefined) {
+    caption =
+      `${titlePrefix}Horizon telemetry chart (${seriesDigests.length} strip(s), ${observability.horizonBands} folded bands around baseline ${observability.horizonBaseline ?? 0}, ` +
+      `max deviation ±${observability.horizonMaxMagnitude ?? 0}).`;
+  } else if (spec.kind === "eventStrip" && observability?.eventCount !== undefined) {
+    const sevSummary = Object.entries(observability.severityCounts ?? {})
+      .map(([k, v]) => `${v} ${k}`)
+      .join(", ");
+    caption =
+      `${titlePrefix}Event strip timeline with ${observability.eventCount} events across ${observability.laneCount ?? 1} lane(s)` +
+      (sevSummary ? ` (${sevSummary}).` : ".");
+  } else if (spec.kind === "quantileHeatmap" && observability?.p99 !== undefined) {
+    caption =
+      `${titlePrefix}Tail-latency quantile heatmap (${observability.quantileScale ?? "log"} scale, ${observability.bucketCount ?? 12} buckets): ` +
+      `p50=${observability.p50 ?? 0}, p95=${observability.p95 ?? 0}, p99=${observability.p99}.`;
+  } else if (spec.kind === "sloBurn" && observability?.sloTarget !== undefined) {
+    const targetPct = Number(((observability.sloTarget ?? 0.999) * 100).toFixed(3));
+    const breachClause = observability.breached
+      ? ` (budget exhausted at ${observability.breachTime ?? "window end"})`
+      : "";
+    caption =
+      `${titlePrefix}SLO ${targetPct}% error-budget burn [${observability.sloStatus ?? "healthy"}]: ` +
+      `${(observability.remainingBudgetPct ?? 100).toFixed(1)}% budget remaining, current burn ${(observability.currentBurnRate ?? 0).toFixed(2)}x, peak ${(observability.peakBurnRate ?? 0).toFixed(2)}x${breachClause}.`;
   } else {
     const primary = seriesDigests[0];
     const fmtPreset =
@@ -1642,6 +1826,7 @@ export function computeChartDigest<T = Record<string, unknown>>(
     series: seriesDigests,
     ...(topology ? { topology } : {}),
     ...(mlMetrics ? { mlMetrics } : {}),
+    ...(observability ? { observability } : {}),
     diagnostics
   };
 }
@@ -1690,6 +1875,32 @@ export function formatDigestMarkdown(digest: ChartDigest): string {
     if (parts.length > 0) {
       lines.push("");
       lines.push(`**ML Metrics**: ${parts.join(" · ")}`);
+    }
+  }
+
+  if (digest.observability) {
+    const obs = digest.observability;
+    const parts: string[] = [];
+    if (obs.horizonBands !== undefined) {
+      parts.push(`Bands=${obs.horizonBands}`, `Baseline=${obs.horizonBaseline ?? 0}`, `Max±=${obs.horizonMaxMagnitude ?? 0}`);
+    }
+    if (obs.eventCount !== undefined) {
+      parts.push(`Events=${obs.eventCount}`, `Lanes=${obs.laneCount ?? 1}`);
+    }
+    if (obs.p99 !== undefined) {
+      parts.push(`p50=${obs.p50 ?? 0}`, `p95=${obs.p95 ?? 0}`, `p99=${obs.p99}`);
+    }
+    if (obs.sloStatus !== undefined) {
+      parts.push(
+        `SLO=${Number(((obs.sloTarget ?? 0.999) * 100).toFixed(3))}%`,
+        `Status=${obs.sloStatus}`,
+        `RemainingBudget=${obs.remainingBudgetPct ?? 100}%`,
+        `Burn=${obs.currentBurnRate ?? 0}x (peak ${obs.peakBurnRate ?? 0}x)`
+      );
+    }
+    if (parts.length > 0) {
+      lines.push("");
+      lines.push(`**Observability**: ${parts.join(" · ")}`);
     }
   }
 
@@ -1822,7 +2033,11 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "dag",
           "rocPr",
           "calibration",
-          "confusionMatrix"
+          "confusionMatrix",
+          "horizon",
+          "eventStrip",
+          "quantileHeatmap",
+          "sloBurn"
         ]
       },
       projection: {
@@ -2400,6 +2615,53 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
         : "";
     return `<ConfusionMatrix data={data} actualField=${JSON.stringify(actualField)} predictedField=${JSON.stringify(predictedField)} countField=${JSON.stringify(countField)}${normAttr}${titleProp}${heightProp} />`;
   }
+  if (spec.kind === "horizon") {
+    const xField = spec.x?.field ?? "time";
+    const keys = spec.series
+      .map((s) => (typeof s.key === "string" ? s.key : null))
+      .filter((k): k is string => k !== null);
+    const fieldAttr =
+      keys.length > 1
+        ? ` fields={${JSON.stringify(keys)}}`
+        : ` valueField=${JSON.stringify(keys[0] ?? "value")}`;
+    const bandsAttr = spec.horizonBands && spec.horizonBands !== 3 ? ` bands={${spec.horizonBands}}` : "";
+    const baseAttr =
+      spec.horizonBaseline === "mean"
+        ? ` baseline="mean"`
+        : typeof spec.horizonBaseline === "number" && spec.horizonBaseline !== 0
+          ? ` baseline={${spec.horizonBaseline}}`
+          : "";
+    return `<HorizonChart data={data} xField=${JSON.stringify(xField)}${fieldAttr}${bandsAttr}${baseAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "eventStrip") {
+    const startField = spec.x?.field ?? "start";
+    const endField = spec.eventEndField ?? "end";
+    const laneField = spec.series[0]?.yField ?? spec.series[0]?.categoryKey ?? "lane";
+    const severityField = spec.eventSeverityField ?? "severity";
+    return `<EventStrip data={data} startField=${JSON.stringify(startField)} endField=${JSON.stringify(endField)} laneField=${JSON.stringify(laneField)} severityField=${JSON.stringify(severityField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "quantileHeatmap") {
+    const xField = spec.x?.field ?? "time";
+    const latencyField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "latency";
+    const countAttr =
+      spec.series[0]?.sizeKey && spec.series[0].sizeKey !== "count"
+        ? ` countField=${JSON.stringify(spec.series[0].sizeKey)}`
+        : "";
+    const bucketsAttr =
+      spec.quantileBuckets && spec.quantileBuckets !== 12 ? ` buckets={${spec.quantileBuckets}}` : "";
+    const scaleAttr =
+      spec.quantileScale && spec.quantileScale !== "log"
+        ? ` scale=${JSON.stringify(spec.quantileScale)}`
+        : "";
+    return `<QuantileHeatmap data={data} xField=${JSON.stringify(xField)} latencyField=${JSON.stringify(latencyField)}${countAttr}${bucketsAttr}${scaleAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "sloBurn") {
+    const xField = spec.x?.field ?? "time";
+    const errField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "errorRate";
+    const targetAttr =
+      spec.sloTarget !== undefined && spec.sloTarget !== 0.999 ? ` sloTarget={${spec.sloTarget}}` : "";
+    return `<SloBurnChart data={data} xField=${JSON.stringify(xField)} errorRateField=${JSON.stringify(errField)}${targetAttr}${titleProp}${heightProp} />`;
+  }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));
   let rootTag = "ComposedChart";
@@ -2629,50 +2891,293 @@ export function profileDataset<T extends Record<string, unknown>>(
   return { rowCount, columns, recommendations };
 }
 
+export interface SemanticSeriesChange {
+  readonly id: string;
+  readonly meanDelta: number | null;
+  readonly maxDelta: number | null;
+  readonly maxDeltaPct: number | null;
+  readonly trendBefore: TrendDirection | null;
+  readonly trendAfter: TrendDirection | null;
+  readonly newOutliers: readonly DigestOutlier[];
+  readonly resolvedOutliersCount: number;
+}
+
 export interface SemanticChartDiff {
   readonly kindChanged: boolean;
   readonly statusChanged: boolean;
-  readonly seriesChanges: readonly {
-    readonly id: string;
-    readonly meanDelta: number | null;
-    readonly trendBefore: TrendDirection | null;
-    readonly trendAfter: TrendDirection | null;
-  }[];
+  readonly titleChanged: boolean;
+  readonly domainChanged: boolean;
+  readonly addedSeries: readonly string[];
+  readonly removedSeries: readonly string[];
+  readonly seriesChanges: readonly SemanticSeriesChange[];
+  readonly observabilityShift: string | null;
   readonly summary: string;
+  readonly markdown: string;
+}
+
+export interface SpecChartDiff extends SemanticChartDiff {
+  readonly encodingChanges: readonly string[];
+  readonly rowCountBefore: number;
+  readonly rowCountAfter: number;
+  readonly prevDigest: ChartDigest;
+  readonly nextDigest: ChartDigest;
 }
 
 export function diffChartDigests(prev: ChartDigest, next: ChartDigest): SemanticChartDiff {
   const prevMap = new Map(prev.series.map((s) => [s.id, s]));
-  const changes = next.series.map((curr) => {
+  const nextIds = new Set(next.series.map((s) => s.id));
+  const addedSeries = next.series.filter((s) => !prevMap.has(s.id)).map((s) => s.id);
+  const removedSeries = prev.series.filter((s) => !nextIds.has(s.id)).map((s) => s.id);
+
+  const changes: SemanticSeriesChange[] = next.series.map((curr) => {
     const old = prevMap.get(curr.id);
     const meanDelta =
       old?.mean !== null && old?.mean !== undefined && curr.mean !== null
         ? Number((curr.mean - old.mean).toFixed(4))
         : null;
+    const maxDelta =
+      old?.max && curr.max ? Number((curr.max.y - old.max.y).toFixed(4)) : null;
+    const maxDeltaPct =
+      old?.max && curr.max && old.max.y !== 0
+        ? Number((((curr.max.y - old.max.y) / Math.abs(old.max.y)) * 100).toFixed(2))
+        : null;
+
+    const prevOutlierKeys = new Set((old?.outliers ?? []).map((o) => String(o.x)));
+    const nextOutlierKeys = new Set(curr.outliers.map((o) => String(o.x)));
+    const newOutliers = curr.outliers.filter((o) => !prevOutlierKeys.has(String(o.x)));
+    const resolvedOutliersCount = (old?.outliers ?? []).filter(
+      (o) => !nextOutlierKeys.has(String(o.x))
+    ).length;
+
     return {
       id: curr.id,
       meanDelta,
+      maxDelta,
+      maxDeltaPct,
       trendBefore: old?.trend ?? null,
-      trendAfter: curr.trend
+      trendAfter: curr.trend,
+      newOutliers,
+      resolvedOutliersCount
     };
   });
+
+  const domainChanged = JSON.stringify(prev.xDomain) !== JSON.stringify(next.xDomain);
+  const titleChanged = prev.title !== next.title;
+
+  const obsParts: string[] = [];
+  if (prev.observability && next.observability) {
+    const pObs = prev.observability;
+    const nObs = next.observability;
+    if (pObs.sloStatus && nObs.sloStatus && pObs.sloStatus !== nObs.sloStatus) {
+      obsParts.push(`SLO status ${pObs.sloStatus} → ${nObs.sloStatus}`);
+    }
+    if (
+      pObs.remainingBudgetPct !== undefined &&
+      nObs.remainingBudgetPct !== undefined &&
+      pObs.remainingBudgetPct !== nObs.remainingBudgetPct
+    ) {
+      obsParts.push(`remaining budget ${pObs.remainingBudgetPct}% → ${nObs.remainingBudgetPct}%`);
+    }
+    if (pObs.p99 !== undefined && nObs.p99 !== undefined && pObs.p99 !== nObs.p99) {
+      obsParts.push(`p99 latency ${pObs.p99} → ${nObs.p99}`);
+    }
+    if (pObs.eventCount !== undefined && nObs.eventCount !== undefined && pObs.eventCount !== nObs.eventCount) {
+      obsParts.push(`events ${pObs.eventCount} → ${nObs.eventCount}`);
+    }
+  }
+  const observabilityShift = obsParts.length > 0 ? obsParts.join(", ") : null;
 
   const summaryParts: string[] = [];
   if (prev.kind !== next.kind) summaryParts.push(`kind changed ${prev.kind} → ${next.kind}`);
   if (prev.status !== next.status) summaryParts.push(`status changed ${prev.status} → ${next.status}`);
+  if (addedSeries.length > 0) summaryParts.push(`added series [${addedSeries.join(", ")}]`);
+  if (removedSeries.length > 0) summaryParts.push(`removed series [${removedSeries.join(", ")}]`);
+  if (domainChanged) summaryParts.push("x-domain shifted");
   for (const ch of changes) {
     if (ch.trendBefore && ch.trendBefore !== ch.trendAfter) {
       summaryParts.push(`${ch.id} trend shifted ${ch.trendBefore} → ${ch.trendAfter}`);
     } else if (ch.meanDelta !== null && ch.meanDelta !== 0) {
       summaryParts.push(`${ch.id} mean shifted ${ch.meanDelta > 0 ? "+" : ""}${ch.meanDelta}`);
     }
+    if (ch.maxDeltaPct !== null && Math.abs(ch.maxDeltaPct) >= 5) {
+      summaryParts.push(`${ch.id} peak ${ch.maxDeltaPct > 0 ? "+" : ""}${ch.maxDeltaPct}%`);
+    }
+    if (ch.newOutliers.length > 0) {
+      summaryParts.push(
+        `${ch.newOutliers.length} new outlier(s) on ${ch.newOutliers.map((o) => String(o.x)).join(", ")}`
+      );
+    }
+  }
+  if (observabilityShift) summaryParts.push(observabilityShift);
+
+  const summary =
+    summaryParts.length > 0 ? summaryParts.join("; ") : "No semantic differences detected.";
+
+  const mdLines: string[] = [
+    `### Semantic Chart Diff: ${prev.title ?? prev.chartId} → ${next.title ?? next.chartId}`,
+    "",
+    `> ${summary}`
+  ];
+  if (changes.length > 0) {
+    mdLines.push("", "| Series | Mean Δ | Peak Δ% | Trend | New Outliers |");
+    mdLines.push("|---|---:|---:|---|---:|");
+    for (const ch of changes) {
+      const mStr = ch.meanDelta !== null ? `${ch.meanDelta > 0 ? "+" : ""}${ch.meanDelta}` : "—";
+      const pStr = ch.maxDeltaPct !== null ? `${ch.maxDeltaPct > 0 ? "+" : ""}${ch.maxDeltaPct}%` : "—";
+      const tStr =
+        ch.trendBefore && ch.trendBefore !== ch.trendAfter
+          ? `${ch.trendBefore} → ${ch.trendAfter}`
+          : ch.trendAfter ?? "—";
+      mdLines.push(`| ${ch.id} | ${mStr} | ${pStr} | ${tStr} | ${ch.newOutliers.length} |`);
+    }
   }
 
   return {
     kindChanged: prev.kind !== next.kind,
     statusChanged: prev.status !== next.status,
+    titleChanged,
+    domainChanged,
+    addedSeries,
+    removedSeries,
     seriesChanges: changes,
-    summary: summaryParts.length > 0 ? summaryParts.join("; ") : "No semantic differences detected."
+    observabilityShift,
+    summary,
+    markdown: mdLines.join("\n")
+  };
+}
+
+export function diffChartSpecs<
+  TPrev = Record<string, unknown>,
+  TNext = Record<string, unknown>
+>(prevSpec: ChartSpec<TPrev>, nextSpec: ChartSpec<TNext>, opts?: DigestOptions): SpecChartDiff {
+  const prevDigest = computeChartDigest(prevSpec, opts);
+  const nextDigest = computeChartDigest(nextSpec, opts);
+  const baseDiff = diffChartDigests(prevDigest, nextDigest);
+
+  const encodingChanges: string[] = [];
+  if (prevSpec.kind !== nextSpec.kind) {
+    encodingChanges.push(`kind: ${prevSpec.kind} → ${nextSpec.kind}`);
+  }
+  if ((prevSpec.x?.field ?? null) !== (nextSpec.x?.field ?? null)) {
+    encodingChanges.push(`x.field: ${prevSpec.x?.field ?? "none"} → ${nextSpec.x?.field ?? "none"}`);
+  }
+  if ((prevSpec.x?.scale ?? "band") !== (nextSpec.x?.scale ?? "band")) {
+    encodingChanges.push(`x.scale: ${prevSpec.x?.scale ?? "band"} → ${nextSpec.x?.scale ?? "band"}`);
+  }
+  const prevMarks = prevSpec.series.map((s) => s.mark).join(",");
+  const nextMarks = nextSpec.series.map((s) => s.mark).join(",");
+  if (prevMarks !== nextMarks) {
+    encodingChanges.push(`series.marks: [${prevMarks}] → [${nextMarks}]`);
+  }
+  if ((prevSpec.theme ?? "auto") !== (nextSpec.theme ?? "auto")) {
+    encodingChanges.push(`theme: ${prevSpec.theme ?? "auto"} → ${nextSpec.theme ?? "auto"}`);
+  }
+
+  const combinedSummary =
+    encodingChanges.length > 0 && baseDiff.summary === "No semantic differences detected."
+      ? `Encoding changed (${encodingChanges.join(", ")})`
+      : baseDiff.summary;
+
+  return {
+    ...baseDiff,
+    summary: combinedSummary,
+    encodingChanges,
+    rowCountBefore: Array.isArray(prevSpec.data) ? prevSpec.data.length : 0,
+    rowCountAfter: Array.isArray(nextSpec.data) ? nextSpec.data.length : 0,
+    prevDigest,
+    nextDigest
+  };
+}
+
+export interface DataStoryStepSpec<TDatum = Record<string, unknown>> {
+  readonly id: string;
+  readonly title: string;
+  readonly callout: string;
+  readonly spec: ChartSpec<TDatum>;
+  readonly highlightValues?: readonly (string | number)[];
+  readonly filters?: readonly FilterPredicate[];
+}
+
+export interface DataStorySpec<TDatum = Record<string, unknown>> {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly steps: readonly DataStoryStepSpec<TDatum>[];
+}
+
+export interface DataStoryStepDigest {
+  readonly id: string;
+  readonly index: number;
+  readonly title: string;
+  readonly callout: string;
+  readonly highlightValues: readonly (string | number)[];
+  readonly digest: ChartDigest;
+  readonly transitionFromPrev: SemanticChartDiff | null;
+}
+
+export interface DataStoryDigest {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string | null;
+  readonly stepCount: number;
+  readonly steps: readonly DataStoryStepDigest[];
+  readonly markdown: string;
+}
+
+export function computeDataStoryDigest<TDatum = Record<string, unknown>>(
+  story: DataStorySpec<TDatum>,
+  opts?: DigestOptions
+): DataStoryDigest {
+  const stepDigests: DataStoryStepDigest[] = [];
+  for (let i = 0; i < story.steps.length; i++) {
+    const step = story.steps[i]!;
+    let rows = step.spec.data as unknown as readonly Record<string, unknown>[];
+    if (step.filters && step.filters.length > 0 && Array.isArray(rows) && rows.length > 0) {
+      rows = rows.filter((r) => step.filters!.every((f) => matchesFilterPredicate(r, f)));
+    }
+    const effectiveSpec: ChartSpec<Record<string, unknown>> = {
+      ...(step.spec as unknown as ChartSpec<Record<string, unknown>>),
+      id: step.spec.id ?? `${story.id}-${step.id}`,
+      data: rows
+    };
+    const digest = computeChartDigest(effectiveSpec, opts);
+    const prevStep = i > 0 ? stepDigests[i - 1] ?? null : null;
+    const transitionFromPrev = prevStep ? diffChartDigests(prevStep.digest, digest) : null;
+    stepDigests.push({
+      id: step.id,
+      index: i,
+      title: step.title,
+      callout: step.callout,
+      highlightValues: step.highlightValues ?? [],
+      digest,
+      transitionFromPrev
+    });
+  }
+
+  const mdLines: string[] = [
+    `## ${story.title}`,
+    ...(story.subtitle ? [`_${story.subtitle}_`, ""] : [""])
+  ];
+  for (const s of stepDigests) {
+    mdLines.push(`### ${s.index + 1}. ${s.title}`);
+    mdLines.push(`- **Takeaway**: ${s.callout}`);
+    mdLines.push(`- **Chart Digest**: ${s.digest.caption}`);
+    if (s.highlightValues.length > 0) {
+      mdLines.push(`- **Focus**: ${s.highlightValues.map(String).join(", ")}`);
+    }
+    if (s.transitionFromPrev && s.transitionFromPrev.summary !== "No semantic differences detected.") {
+      mdLines.push(`- **Transition**: ${s.transitionFromPrev.summary}`);
+    }
+    mdLines.push("");
+  }
+
+  return {
+    id: story.id,
+    title: story.title,
+    subtitle: story.subtitle ?? null,
+    stepCount: stepDigests.length,
+    steps: stepDigests,
+    markdown: mdLines.join("\n").trim()
   };
 }
 

@@ -1965,6 +1965,119 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "horizon-fleet-cpu",
+    wave: "Wave 69",
+    category: "Micro & Dense",
+    title: "Multi-Strip Horizon Telemetry (CPU Δ% from Baseline)",
+    summary: "Compact 3-band folded horizon strips comparing positive and negative CPU baseline deviations across microservice pools.",
+    spec: {
+      id: "horizon-fleet-cpu",
+      kind: "horizon",
+      horizonBands: 3,
+      horizonBaseline: 0,
+      title: "Fleet CPU Deviation from Baseline (%)",
+      data: [
+        { time: "10:00", apiGateway: 6, llmRouter: 18, vectorDb: -12, billingSync: -4 },
+        { time: "10:05", apiGateway: 14, llmRouter: 34, vectorDb: -18, billingSync: 3 },
+        { time: "10:10", apiGateway: 28, llmRouter: 52, vectorDb: -9, billingSync: 8 },
+        { time: "10:15", apiGateway: 41, llmRouter: 61, vectorDb: 11, billingSync: -6 },
+        { time: "10:20", apiGateway: 19, llmRouter: 44, vectorDb: 24, billingSync: -15 },
+        { time: "10:25", apiGateway: -8, llmRouter: 22, vectorDb: 15, billingSync: -21 },
+        { time: "10:30", apiGateway: -14, llmRouter: 9, vectorDb: -5, billingSync: -9 },
+        { time: "10:35", apiGateway: 5, llmRouter: 15, vectorDb: -16, billingSync: 4 }
+      ],
+      x: { field: "time" },
+      series: [
+        { id: "apiGateway", mark: "horizon", key: "apiGateway", label: "API Gateway" },
+        { id: "llmRouter", mark: "horizon", key: "llmRouter", label: "LLM Router" },
+        { id: "vectorDb", mark: "horizon", key: "vectorDb", label: "Vector DB" },
+        { id: "billingSync", mark: "horizon", key: "billingSync", label: "Billing Sync" }
+      ]
+    }
+  },
+  {
+    id: "event-strip-incidents",
+    wave: "Wave 69",
+    category: "Micro & Dense",
+    title: "Multi-Lane Incident & Deployment Event Strip",
+    summary: "Categorical SRE timeline strip encoding deployments, warnings, and critical outage spans across service lanes.",
+    spec: {
+      id: "event-strip-incidents",
+      kind: "eventStrip",
+      eventEndField: "end",
+      eventSeverityField: "severity",
+      title: "Production Incident & Deploy Timeline (Min)",
+      data: [
+        { start: 2, end: 5, lane: "api-gateway", severity: "info", label: "Canary Deploy v2.14" },
+        { start: 12, end: 26, lane: "llm-router", severity: "critical", label: "Upstream 429 Saturation" },
+        { start: 15, end: 29, lane: "api-gateway", severity: "warning", label: "Retry Queue Backpressure" },
+        { start: 24, end: 27, lane: "llm-router", severity: "info", label: "Failover Pool Activated" },
+        { start: 32, end: 45, lane: "vector-db", severity: "ok", label: "Index Compaction Healthy" },
+        { start: 48, end: 56, lane: "payments", severity: "ok", label: "SLO Burn Normalized" }
+      ],
+      x: { field: "start", unit: "min" },
+      series: [{ id: "start", mark: "eventStrip", key: "start", yField: "lane", label: "Event Start" }]
+    }
+  },
+  {
+    id: "quantile-heatmap-latency",
+    wave: "Wave 70",
+    category: "Statistical & Financial",
+    title: "Tail-Latency Log Quantile Heatmap (p50 / p95 / p99)",
+    summary: "Logarithmic latency bucket density heatmap overlaid with continuous p50, p95, and p99 tail percentile trajectories.",
+    spec: {
+      id: "quantile-heatmap-latency",
+      kind: "quantileHeatmap",
+      quantileBuckets: 10,
+      quantileScale: "log",
+      title: "Inference Gateway Latency Distribution (ms)",
+      data: [
+        { time: "10:00", latency: 18, count: 420 },
+        { time: "10:00", latency: 45, count: 95 },
+        { time: "10:00", latency: 160, count: 12 },
+        { time: "10:05", latency: 22, count: 410 },
+        { time: "10:05", latency: 62, count: 110 },
+        { time: "10:05", latency: 240, count: 18 },
+        { time: "10:10", latency: 35, count: 360 },
+        { time: "10:10", latency: 140, count: 145 },
+        { time: "10:10", latency: 580, count: 42 },
+        { time: "10:15", latency: 28, count: 390 },
+        { time: "10:15", latency: 92, count: 120 },
+        { time: "10:15", latency: 390, count: 24 },
+        { time: "10:20", latency: 19, count: 440 },
+        { time: "10:20", latency: 48, count: 88 },
+        { time: "10:20", latency: 175, count: 10 }
+      ],
+      x: { field: "time" },
+      series: [{ id: "latency", mark: "quantileHeatmap", key: "latency", sizeKey: "count", unit: "ms", label: "Latency" }]
+    }
+  },
+  {
+    id: "slo-burn-checkout",
+    wave: "Wave 70",
+    category: "Statistical & Financial",
+    title: "99.9% SLO Error-Budget Burn & Alert Multiples",
+    summary: "Dual-view SRE error-budget burn-down (100% -> 0% remaining budget) paired with 6x slow-burn and 14.4x fast-burn alert thresholds.",
+    spec: {
+      id: "slo-burn-checkout",
+      kind: "sloBurn",
+      sloTarget: 0.999,
+      fastBurnThreshold: 14.4,
+      slowBurnThreshold: 6,
+      title: "Checkout API 99.9% SLO Burn-Down",
+      data: [
+        { time: "00:00", errorRate: 0.0003, total: 80_000 },
+        { time: "04:00", errorRate: 0.0005, total: 85_000 },
+        { time: "08:00", errorRate: 0.0024, total: 110_000 },
+        { time: "12:00", errorRate: 0.0162, total: 125_000 },
+        { time: "16:00", errorRate: 0.0074, total: 115_000 },
+        { time: "20:00", errorRate: 0.0008, total: 90_000 }
+      ],
+      x: { field: "time" },
+      series: [{ id: "errorRate", mark: "sloBurn", key: "errorRate", sizeKey: "total", label: "Error Rate" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",
