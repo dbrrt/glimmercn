@@ -262,4 +262,99 @@ describe("@glimmercn/cli headless SSR SVG, 2x4 Braille & MCP server", () => {
     expect(recSpec.series[0]?.mark).toBe("bar");
     expect((recOut.antiPatternsAvoided as string[]).length).toBeGreaterThan(0);
   });
+
+  it("renders dedicated 2x4 Braille terminal plots across ECharts 2D, Custom, v6, Extension, and ECharts-GL 3D kinds", () => {
+    const cartesianLines = renderBrailleChart({
+      kind: "lines",
+      linesMode: "cartesian",
+      title: "Bus Trajectories",
+      data: [
+        { route: "R1", x1: 0, y1: 10, x2: 40, y2: 80, value: 12 },
+        { route: "R2", x1: 15, y1: 65, x2: 85, y2: 20, value: 19 }
+      ],
+      x: { field: "route" },
+      series: [{ mark: "lines", key: "value" }]
+    });
+    expect(cartesianLines).toContain("Bus Trajectories [lines]");
+    expect(cartesianLines).toContain("Lines (cartesian): 2 trajectories");
+    expect(/[\u2801-\u28ff]/.test(cartesianLines)).toBe(true);
+
+    const diamondLiquid = renderBrailleChart({
+      kind: "liquidFill",
+      liquidShape: "diamond",
+      title: "Diamond Tank",
+      data: [{ value: 0.55 }],
+      series: [{ mark: "liquidFill", key: "value" }]
+    });
+    expect(diamondLiquid).toContain("Liquid Fill (diamond): 55%");
+    expect(/[\u2801-\u28ff]/.test(diamondLiquid)).toBe(true);
+
+    const radialTreeBraille = renderBrailleChart({
+      kind: "radialTree",
+      title: "Radial Taxonomy",
+      data: [],
+      hierarchyRoot: {
+        name: "Root",
+        children: [{ name: "A", value: 10 }, { name: "B", value: 20 }]
+      },
+      series: [{ mark: "radialTree", key: "value" }]
+    });
+    expect(radialTreeBraille).toContain("Root: Root · Nodes: 3");
+    expect(/[\u2801-\u28ff]/.test(radialTreeBraille)).toBe(true);
+
+    const circularGraphBraille = renderBrailleChart({
+      kind: "circularGraph",
+      title: "Ring Mesh",
+      data: [],
+      graph: {
+        nodes: [{ id: "n1", label: "N1" }, { id: "n2", label: "N2" }, { id: "n3", label: "N3" }],
+        links: [{ source: "n1", target: "n2" }, { source: "n2", target: "n3" }]
+      },
+      series: [{ mark: "circularGraph", key: "value" }]
+    });
+    expect(circularGraphBraille).toContain("Circular Graph: 3 nodes · 2 edges");
+    expect(/[\u2801-\u28ff]/.test(circularGraphBraille)).toBe(true);
+
+    const regBraille = renderBrailleChart({
+      kind: "scatterRegression",
+      regressionModel: "linear",
+      title: "Latency Fit",
+      data: [
+        { x: 1, y: 3 },
+        { x: 2, y: 5 },
+        { x: 3, y: 7 },
+        { x: 4, y: 9 }
+      ],
+      x: { field: "x" },
+      series: [{ mark: "scatterRegression", key: "y" }]
+    });
+    expect(regBraille).toContain("R² = 1.000");
+
+    const flowBraille = renderBrailleChart({
+      kind: "flowGL",
+      title: "Ocean Gyre",
+      data: [
+        { x: 0, y: 0, vx: 1, vy: 0.5 },
+        { x: 1, y: 1, vx: -0.5, vy: 1 }
+      ],
+      x: { field: "x" },
+      series: [{ mark: "flowGL", key: "vx", yField: "y" }]
+    });
+    expect(flowBraille).toContain("Flow Field:");
+    expect(/[\u2801-\u28ff]/.test(flowBraille)).toBe(true);
+
+    const bar3dBraille = renderBrailleChart({
+      kind: "bar3dGrid",
+      title: "3D Punch Card",
+      zField: "commits",
+      data: [
+        { day: "Mon", hour: "09:00", commits: 12 },
+        { day: "Tue", hour: "14:00", commits: 28 }
+      ],
+      x: { field: "day" },
+      series: [{ mark: "bar3dGrid", key: "commits", yField: "hour" }]
+    });
+    expect(bar3dBraille).toContain("3D bar3dGrid: 2 samples");
+    expect(/[\u2801-\u28ff]/.test(bar3dBraille)).toBe(true);
+  });
 });

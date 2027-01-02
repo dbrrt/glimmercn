@@ -30,6 +30,22 @@ export interface GlobeFlightSpec {
   readonly color?: string;
 }
 
+export interface GradeBandSpec {
+  readonly max: number;
+  readonly label: string;
+  readonly color?: string;
+}
+
+export interface Polygon3DSpec {
+  readonly id?: string;
+  readonly label?: string;
+  readonly vertices: readonly (readonly [number, number])[];
+  readonly height: number;
+  readonly value?: number;
+  readonly category?: string;
+  readonly color?: string;
+}
+
 export type ChartKind =
   | "cartesian"
   | "pie"
@@ -117,7 +133,23 @@ export type ChartKind =
   | "surface3d"
   | "bar3dGrid"
   | "globe3d"
-  | "flowGL";
+  | "flowGL"
+  | "lines"
+  | "profile"
+  | "errorBar"
+  | "profit"
+  | "contour"
+  | "stage"
+  | "segmentedDonut"
+  | "liquidFill"
+  | "calendarPie"
+  | "cartesianGraph"
+  | "orthogonalTree"
+  | "speedometerGauge"
+  | "gradeGauge"
+  | "map3d"
+  | "polygons3d"
+  | "graph3d";
 
 export type MarkType =
   | "line"
@@ -223,7 +255,23 @@ export type MarkType =
   | "surface3d"
   | "bar3dGrid"
   | "globe3d"
-  | "flowGL";
+  | "flowGL"
+  | "lines"
+  | "profile"
+  | "errorBar"
+  | "profit"
+  | "contour"
+  | "stage"
+  | "segmentedDonut"
+  | "liquidFill"
+  | "calendarPie"
+  | "cartesianGraph"
+  | "orthogonalTree"
+  | "speedometerGauge"
+  | "gradeGauge"
+  | "map3d"
+  | "polygons3d"
+  | "graph3d";
 
 export type ScaleKind =
   | "linear"
@@ -402,6 +450,14 @@ export interface ChartSpec<TDatum = Record<string, unknown>> {
   readonly frameField?: string;
   readonly activeFrame?: string | number;
   readonly hexRadius?: number;
+  readonly linesMode?: "geo" | "cartesian";
+  readonly errorPrimaryMark?: "bar" | "scatter";
+  readonly contourLevels?: number;
+  readonly contourShowPoints?: boolean;
+  readonly segmentCount?: number;
+  readonly liquidShape?: "circle" | "rect" | "diamond";
+  readonly gradeBands?: readonly GradeBandSpec[];
+  readonly polygons3d?: readonly Polygon3DSpec[];
   readonly drilldown?: Readonly<
     Record<string, { readonly title?: string; readonly data: readonly TDatum[] }>
   >;
@@ -767,7 +823,23 @@ export function validateChartSpec<T = Record<string, unknown>>(
     "surface3d",
     "bar3dGrid",
     "globe3d",
-    "flowGL"
+    "flowGL",
+    "lines",
+    "profile",
+    "errorBar",
+    "profit",
+    "contour",
+    "stage",
+    "segmentedDonut",
+    "liquidFill",
+    "calendarPie",
+    "cartesianGraph",
+    "orthogonalTree",
+    "speedometerGauge",
+    "gradeGauge",
+    "map3d",
+    "polygons3d",
+    "graph3d"
   ];
 
   if (!spec.kind || !validKinds.includes(spec.kind)) {
@@ -791,6 +863,7 @@ export function validateChartSpec<T = Record<string, unknown>>(
   const hasGantt = Boolean(spec.ganttTasks && spec.ganttTasks.length > 0);
   const hasGeo = Boolean(spec.geoFeatures && spec.geoFeatures.length > 0);
   const hasGlobeFlights = Boolean(spec.globeFlights && spec.globeFlights.length > 0);
+  const hasPolygons3d = Boolean(spec.polygons3d && spec.polygons3d.length > 0);
   const hasStructuredPayload =
     hasHierarchy ||
     hasSankey ||
@@ -801,8 +874,10 @@ export function validateChartSpec<T = Record<string, unknown>>(
     hasGantt ||
     hasGeo ||
     hasGlobeFlights ||
+    hasPolygons3d ||
     spec.kind === "globe3d" ||
-    spec.kind === "flowGL";
+    spec.kind === "flowGL" ||
+    spec.kind === "map3d";
 
   if (dataRows.length === 0 && !hasStructuredPayload) {
     diagnostics.push({
@@ -818,7 +893,11 @@ export function validateChartSpec<T = Record<string, unknown>>(
     spec.kind !== "bullet" &&
     spec.kind !== "gauge" &&
     spec.kind !== "linearGauge" &&
-    spec.kind !== "ringGauge"
+    spec.kind !== "ringGauge" &&
+    spec.kind !== "speedometerGauge" &&
+    spec.kind !== "gradeGauge" &&
+    spec.kind !== "liquidFill" &&
+    spec.kind !== "segmentedDonut"
   ) {
     diagnostics.push({
       code: "GLIMMER_SINGLE_DATUM",
@@ -1096,9 +1175,11 @@ export function computeChartDigest<T = Record<string, unknown>>(
               ? "tree"
               : spec.kind === "radialTree"
                 ? "radialTree"
-                : spec.kind === "icicle"
-                  ? "icicle"
-                  : "treemap";
+                : spec.kind === "orthogonalTree"
+                  ? "orthogonalTree"
+                  : spec.kind === "icicle"
+                    ? "icicle"
+                    : "treemap";
       effectiveSeries = [
         {
           id: "hierarchy-value",
@@ -1162,7 +1243,11 @@ export function computeChartDigest<T = Record<string, unknown>>(
           ? "arcDiagram"
           : spec.kind === "circularGraph"
             ? "circularGraph"
-            : "network";
+            : spec.kind === "cartesianGraph"
+              ? "cartesianGraph"
+              : spec.kind === "graph3d"
+                ? "graph3d"
+                : "network";
       effectiveSeries = [{ id: "graph-degree", mark: gMark, key: "value", label: "Node Weight" }];
     }
   } else if (effectiveRows.length === 0 && spec.orgRoot) {
@@ -1215,7 +1300,19 @@ export function computeChartDigest<T = Record<string, unknown>>(
     if (effectiveSeries.length === 0) {
       effectiveSeries = [{ id: "globe-flights", mark: "globe3d", key: "value", label: "Flight Traffic" }];
     }
-  } else if (effectiveRows.length === 0 && (spec.kind === "globe3d" || spec.kind === "flowGL")) {
+  } else if (effectiveRows.length === 0 && spec.polygons3d && spec.polygons3d.length > 0) {
+    effectiveRows = spec.polygons3d.map((poly, idx) => ({
+      name: poly.label ?? poly.id ?? `Polygon ${idx + 1}`,
+      height: poly.value ?? poly.height
+    }));
+    effectiveXField = "name";
+    if (effectiveSeries.length === 0) {
+      effectiveSeries = [{ id: "poly-height", mark: "polygons3d", key: "height", label: "Extruded Height" }];
+    }
+  } else if (
+    effectiveRows.length === 0 &&
+    (spec.kind === "globe3d" || spec.kind === "flowGL" || spec.kind === "map3d")
+  ) {
     effectiveRows = [{ name: spec.kind, value: 1 }];
     effectiveXField = "name";
     if (effectiveSeries.length === 0) {
@@ -1234,8 +1331,13 @@ export function computeChartDigest<T = Record<string, unknown>>(
     spec.kind !== "gauge" &&
     spec.kind !== "linearGauge" &&
     spec.kind !== "ringGauge" &&
+    spec.kind !== "speedometerGauge" &&
+    spec.kind !== "gradeGauge" &&
+    spec.kind !== "liquidFill" &&
+    spec.kind !== "segmentedDonut" &&
     spec.kind !== "globe3d" &&
-    spec.kind !== "flowGL"
+    spec.kind !== "flowGL" &&
+    spec.kind !== "map3d"
   ) {
     status = "single-datum";
   }
@@ -1543,7 +1645,23 @@ export function getChartSpecJsonSchema(): Record<string, unknown> {
           "surface3d",
           "bar3dGrid",
           "globe3d",
-          "flowGL"
+          "flowGL",
+          "lines",
+          "profile",
+          "errorBar",
+          "profit",
+          "contour",
+          "stage",
+          "segmentedDonut",
+          "liquidFill",
+          "calendarPie",
+          "cartesianGraph",
+          "orthogonalTree",
+          "speedometerGauge",
+          "gradeGauge",
+          "map3d",
+          "polygons3d",
+          "graph3d"
         ]
       },
       title: { type: "string", maxLength: 160 },
@@ -2007,6 +2125,74 @@ export function specToTsx<T = Record<string, unknown>>(spec: ChartSpec<T>): stri
   }
   if (spec.kind === "flowGL") {
     return `<FlowFieldChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "lines") {
+    const modeAttr = spec.linesMode ? ` mode=${JSON.stringify(spec.linesMode)}` : "";
+    return `<LinesChart data={data}${modeAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "profile") {
+    const catField = spec.x?.field ?? "category";
+    return `<ProfileChart data={data} categoryField=${JSON.stringify(catField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "errorBar") {
+    const xField = spec.x?.field ?? "category";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const primaryAttr = spec.errorPrimaryMark ? ` primaryMark=${JSON.stringify(spec.errorPrimaryMark)}` : "";
+    return `<ErrorBarChart data={data} xField=${JSON.stringify(xField)} valueField=${JSON.stringify(valField)}${primaryAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "profit") {
+    const catField = spec.x?.field ?? "name";
+    const valField = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "profit";
+    return `<ProfitChart data={data} categoryField=${JSON.stringify(catField)} profitField=${JSON.stringify(valField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "contour") {
+    const xField = spec.x?.field ?? "x";
+    const yField = spec.series[0]?.yField ?? (typeof spec.series[0]?.key === "string" ? spec.series[0].key : "y");
+    return `<ContourChart data={data} xField=${JSON.stringify(xField)} yField=${JSON.stringify(yField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "stage") {
+    const stageField = spec.x?.field ?? "stage";
+    return `<StageChart data={data} stageField=${JSON.stringify(stageField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "segmentedDonut") {
+    const cat = spec.series[0]?.categoryKey ?? spec.x?.field ?? "name";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<SegmentedDonutChart data={data} categoryField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "liquidFill") {
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    const shapeAttr = spec.liquidShape ? ` shape=${JSON.stringify(spec.liquidShape)}` : "";
+    return `<LiquidFillChart data={data} valueField=${JSON.stringify(val)}${shapeAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "calendarPie") {
+    const dateField = spec.x?.field ?? "date";
+    return `<CalendarPieChart data={data} dateField=${JSON.stringify(dateField)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "cartesianGraph") {
+    return `<CartesianGraphChart nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "orthogonalTree") {
+    const orientAttr = spec.layout ? ` orientation=${JSON.stringify(spec.layout)}` : "";
+    return `<OrthogonalTreeChart root={hierarchyRoot}${orientAttr}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "speedometerGauge") {
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<SpeedometerGaugeChart data={data} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "gradeGauge") {
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<GradeGaugeChart data={data} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "map3d") {
+    const cat = spec.x?.field ?? "code";
+    const val = typeof spec.series[0]?.key === "string" ? spec.series[0].key : "value";
+    return `<Map3DChart data={data} regionField=${JSON.stringify(cat)} valueField=${JSON.stringify(val)}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "polygons3d") {
+    return `<Polygons3DChart data={data}${titleProp}${heightProp} />`;
+  }
+  if (spec.kind === "graph3d") {
+    return `<Graph3DChart nodes={graph.nodes} links={graph.links}${titleProp}${heightProp} />`;
   }
 
   const uniqueMarks = new Set(spec.series.map((s) => s.mark));

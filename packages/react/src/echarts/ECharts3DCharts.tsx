@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   WORLD_REGIONS_GEOJSON,
+  computeForceGraph3DLayout,
   computeStreamlineTrails,
   create3DProjector,
   formatOklch,
@@ -9,17 +10,22 @@ import {
   interpolateOklch,
   isFiniteNumber,
   parseOklch,
+  projectExtrudedPolygon3D,
   projectGlobePoint,
+  type Extruded3DFace,
   type GeoFeature,
   type GeoGeometry,
   type GeoPosition,
+  type GraphLinkInput,
+  type GraphNodeInput,
   type Projector3D
 } from "@glimmercn/primitives";
 import {
   computeChartDigest,
   humanizeKey,
   type ChartSpec,
-  type GlobeFlightSpec
+  type GlobeFlightSpec,
+  type Polygon3DSpec
 } from "@glimmercn/digest";
 import {
   ChartRoot,
@@ -2173,6 +2179,1145 @@ export function FlowFieldChart<TDatum = Record<string, unknown>>(
               </g>
             );
           })}
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+/* ============================================================================
+ * 25. Map3DChart — ECharts-GL `map3D` / `geo3D`
+ * ========================================================================== */
+export interface Map3DChartProps<TDatum = Record<string, unknown>> extends EChartsCommonProps {
+  readonly data?: readonly TDatum[];
+  readonly features?: readonly GeoFeature[];
+  readonly regionField?: string;
+  readonly valueField?: string;
+  readonly yawDeg?: number;
+  readonly pitchDeg?: number;
+  readonly extrudeScale?: number;
+  readonly showLabels?: boolean;
+}
+
+export function Map3DChart<TDatum = Record<string, unknown>>(
+  props: Map3DChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 680, height: props.height ?? 420 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+  const rows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const features =
+    props._specOverride?.geoFeatures ?? props.features ?? WORLD_REGIONS_GEOJSON.features;
+
+  const regionField = props.regionField ?? props._specOverride?.x?.field ?? "code";
+  const valueField =
+    props.valueField ??
+    props._specOverride?.zField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : "value");
+  const initYaw = props.yawDeg ?? props._specOverride?.yawDeg ?? -22;
+  const initPitch = props.pitchDeg ?? props._specOverride?.pitchDeg ?? 40;
+  const extrudeScale = Math.max(0.12, Math.min(0.88, props.extrudeScale ?? 0.54));
+  const showLabels = props.showLabels ?? props._specOverride?.showLabels ?? true;
+  const orbit = useOrbitAngles(initYaw, initPitch, [12, 72]);
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "map3d",
+        ...(props.title ? { title: props.title } : {}),
+        geoFeatures: features,
+        yawDeg: initYaw,
+        pitchDeg: initPitch,
+        ...(props.showLabels !== undefined ? { showLabels: props.showLabels } : {}),
+        data: rows,
+        x: { field: regionField },
+        series: [
+          {
+            id: valueField,
+            mark: "map3d",
+            key: valueField,
+            label: humanizeKey(valueField)
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      props.title,
+      features,
+      initYaw,
+      initPitch,
+      props.showLabels,
+      rows,
+      regionField,
+      valueField
+    ]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"), [
+    props.theme,
+    spec.theme
+  ]);
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 20, right: 24, bottom: 26, left: 24 } }),
+    [width, height]
+  );
+
+  const pw = viewport.plotBox.width;
+  const ph = viewport.plotBox.height;
+  const boxScale = Math.min(pw * 0.72, ph * 0.9);
+  const projector = useMemo(
+    () =>
+      create3DProjector({
+        centerX: pw * 0.5,
+        centerY: ph * 0.56,
+        scale: boxScale,
+        yawDeg: orbit.yaw,
+        pitchDeg: orbit.pitch
+      }),
+    [pw, ph, boxScale, orbit.yaw, orbit.pitch]
+  );
+
+  const { sortedFaces, regionItems, minVal, maxVal } = useMemo(() => {
+    const dataByKey = new Map<string, Record<string, unknown>>();
+    for (const r of rows) {
+      const candidates = [r[regionField], r.code, r.id, r.name, r.region];
+      for (const c of candidates) {
+        if (typeof c === "string" || typeof c === "number") {
+          dataByKey.set(String(c).toLowerCase(), r);
+        }
+      }
+    }
+
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const f of features) {
+      for (const ring of extractRings(f.geometry)) {
+        for (const [lon, lat] of ring) {
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        }
+      }
+    }
+    if (!Number.isFinite(minLon)) {
+      minLon = -180;
+      maxLon = 180;
+      minLat = -60;
+      maxLat = 85;
+    }
+    const spanLon = maxLon - minLon || 1;
+    const spanLat = maxLat - minLat || 1;
+
+    let vMin = Infinity;
+    let vMax = -Infinity;
+    const matchedValues: (number | null)[] = features.map((f, idx) => {
+      const propsObj = (f.properties ?? {}) as Record<string, unknown>;
+      const keys = [f.id, propsObj.code, propsObj.iso_a2, propsObj.iso_a3, propsObj.name, propsObj.region];
+      let matchedRow: Record<string, unknown> | undefined;
+      for (const k of keys) {
+        if (k != null) {
+          const hit = dataByKey.get(String(k).toLowerCase());
+          if (hit) {
+            matchedRow = hit;
+            break;
+          }
+        }
+      }
+      if (!matchedRow && rows.length > 0 && idx < rows.length && dataByKey.size === 0) {
+        matchedRow = rows[idx];
+      }
+      if (!matchedRow) return null;
+      const v = numAt(matchedRow, valueField, NaN);
+      if (!Number.isFinite(v)) return null;
+      if (v < vMin) vMin = v;
+      if (v > vMax) vMax = v;
+      return v;
+    });
+
+    if (!Number.isFinite(vMin)) {
+      vMin = 0;
+      vMax = 100;
+    }
+    const spanV = vMax - vMin || 1;
+
+    const colorStops = [
+      themeTokens.palette[0] ?? "#2563eb",
+      themeTokens.palette[1] ?? "#0d9488",
+      themeTokens.palette[2] ?? "#d97706",
+      themeTokens.palette[3] ?? "#e11d48"
+    ];
+
+    interface RegionFaceEntry {
+      readonly regionIndex: number;
+      readonly face: Extruded3DFace;
+      readonly fill: string;
+      readonly stroke: string;
+      readonly isPrimaryRoof: boolean;
+    }
+
+    interface RegionSummaryItem {
+      readonly index: number;
+      readonly code: string;
+      readonly name: string;
+      readonly value: number | null;
+      readonly color: string;
+      readonly labelX: number;
+      readonly labelY: number;
+      readonly topZ: number;
+    }
+
+    const allFaces: RegionFaceEntry[] = [];
+    const items: RegionSummaryItem[] = [];
+
+    features.forEach((f, fIdx) => {
+      const propsObj = (f.properties ?? {}) as Record<string, unknown>;
+      const code = String(propsObj.code ?? f.id ?? `R${fIdx + 1}`);
+      const name = String(propsObj.name ?? code);
+      const val = matchedValues[fIdx] ?? null;
+      const normV = val !== null ? (val - vMin) / spanV : 0;
+      const topZ = val !== null ? 0.07 + normV * extrudeScale : 0.032;
+      const baseColor =
+        val !== null
+          ? multiStopInterpolate(colorStops, normV)
+          : shadeColor(themeTokens.gridColor, 0.92);
+
+      const rings = extractRings(f.geometry);
+      let largestRingArea = -1;
+      let largestRingIndex = 0;
+      let sumNx = 0;
+      let sumNy = 0;
+      let countPts = 0;
+
+      const normRings: (readonly [number, number])[][] = rings.map((ring, rIdx) => {
+        let minRx = Infinity;
+        let maxRx = -Infinity;
+        let minRy = Infinity;
+        let maxRy = -Infinity;
+        const pts = ring.map(([lon, lat]) => {
+          const nx = 0.04 + ((lon - minLon) / spanLon) * 0.92;
+          const ny = 0.14 + (1 - (lat - minLat) / spanLat) * 0.72;
+          if (nx < minRx) minRx = nx;
+          if (nx > maxRx) maxRx = nx;
+          if (ny < minRy) minRy = ny;
+          if (ny > maxRy) maxRy = ny;
+          return [nx, ny] as const;
+        });
+        const bboxArea = Math.max(0, maxRx - minRx) * Math.max(0, maxRy - minRy);
+        if (bboxArea > largestRingArea) {
+          largestRingArea = bboxArea;
+          largestRingIndex = rIdx;
+        }
+        return pts;
+      });
+
+      const primaryRing = normRings[largestRingIndex];
+      if (primaryRing) {
+        for (const [nx, ny] of primaryRing) {
+          sumNx += nx;
+          sumNy += ny;
+          countPts += 1;
+        }
+      }
+      const cxNorm = countPts > 0 ? sumNx / countPts : 0.5;
+      const cyNorm = countPts > 0 ? sumNy / countPts : 0.5;
+      const topCenter = projector.project(cxNorm, cyNorm, topZ + 0.02);
+
+      items.push({
+        index: fIdx,
+        code,
+        name,
+        value: val,
+        color: baseColor,
+        labelX: topCenter.sx,
+        labelY: topCenter.sy,
+        topZ
+      });
+
+      normRings.forEach((nRing, rIdx) => {
+        const extruded = projectExtrudedPolygon3D(nRing, 0, topZ, projector);
+        for (const face of extruded) {
+          allFaces.push({
+            regionIndex: fIdx,
+            face,
+            fill: shadeColor(baseColor, face.shadeFactor),
+            stroke:
+              face.kind === "roof"
+                ? themeTokens.background
+                : shadeColor(baseColor, face.shadeFactor * 0.85),
+            isPrimaryRoof: face.kind === "roof" && rIdx === largestRingIndex
+          });
+        }
+      });
+    });
+
+    allFaces.sort((a, b) => b.face.depth - a.face.depth);
+
+    return {
+      sortedFaces: allFaces,
+      regionItems: items,
+      minVal: vMin,
+      maxVal: vMax
+    };
+  }, [features, rows, regionField, valueField, extrudeScale, projector, themeTokens]);
+
+  const pedestalCorners = useMemo(
+    () =>
+      [
+        projector.project(0.01, 0.1, -0.012),
+        projector.project(0.99, 0.1, -0.012),
+        projector.project(0.99, 0.9, -0.012),
+        projector.project(0.01, 0.9, -0.012)
+      ]
+        .map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`)
+        .join(" "),
+    [projector]
+  );
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="map3d"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={regionItems.length}
+      seriesCount={1}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(dIdx) => {
+        const reg = regionItems[dIdx];
+        if (!reg) return null;
+        return {
+          xLabel: reg.name,
+          px: viewport.plotBox.x + reg.labelX,
+          py: viewport.plotBox.y + reg.labelY,
+          items: [
+            {
+              seriesId: valueField,
+              label: humanizeKey(valueField),
+              color: reg.color,
+              value: reg.value ?? 0,
+              formattedValue: reg.value !== null ? formatValue(reg.value, "compact") : "N/A"
+            }
+          ]
+        };
+      }}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          style={{ cursor: orbit.isDragging ? "grabbing" : "grab" }}
+          onPointerDown={orbit.onPointerDown}
+          onPointerMove={orbit.onPointerMove}
+          onPointerUp={orbit.onPointerUp}
+          onPointerLeave={orbit.onPointerUp}
+        >
+          <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
+          {/* 3D Map Tabletop Pedestal */}
+          <polygon
+            points={pedestalCorners}
+            fill={themeTokens.gridColor}
+            fillOpacity={0.18}
+            stroke={themeTokens.axisColor}
+            strokeOpacity={0.55}
+            strokeWidth={1.1}
+          />
+          {/* Painter-sorted 3D prism walls and roofs */}
+          {sortedFaces.map((entry, idx) => {
+            const reg = regionItems[entry.regionIndex]!;
+            return (
+              <polygon
+                key={`m3d-f-${idx}`}
+                {...(entry.isPrimaryRoof ? { "data-glimmer-role": "datum" } : {})}
+                points={entry.face.pointsAttr}
+                fill={entry.fill}
+                stroke={entry.stroke}
+                strokeWidth={entry.face.kind === "roof" ? 0.9 : 0.45}
+                strokeLinejoin="round"
+                onPointerMove={() =>
+                  ctx.setInteraction({
+                    mode: "hovering",
+                    activeIndex: reg.index,
+                    focusedSeriesIndex: 0,
+                    activeXLabel: reg.name,
+                    pointerX: viewport.plotBox.x + reg.labelX,
+                    pointerY: viewport.plotBox.y + reg.labelY,
+                    items: [
+                      {
+                        seriesId: valueField,
+                        label: humanizeKey(valueField),
+                        color: reg.color,
+                        value: reg.value ?? 0,
+                        formattedValue:
+                          reg.value !== null ? formatValue(reg.value, "compact") : "No data"
+                      }
+                    ]
+                  })
+                }
+              />
+            );
+          })}
+          {/* Floating labels above matched extruded regions */}
+          {showLabels &&
+            regionItems
+              .filter((r) => r.value !== null)
+              .map((reg) => (
+                <text
+                  key={`m3d-lbl-${reg.index}`}
+                  x={reg.labelX}
+                  y={reg.labelY - 3}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fontWeight={600}
+                  fill={themeTokens.foreground}
+                  stroke={themeTokens.background}
+                  strokeWidth={2.4}
+                  paintOrder="stroke"
+                  pointerEvents="none"
+                >
+                  {reg.code}
+                </text>
+              ))}
+          {/* Compact value range caption */}
+          <text
+            x={pw - 6}
+            y={ph - 4}
+            textAnchor="end"
+            fontSize={10}
+            fill={themeTokens.mutedForeground}
+            pointerEvents="none"
+          >
+            {`${humanizeKey(valueField)}: ${formatValue(minVal, "compact")} – ${formatValue(maxVal, "compact")}`}
+          </text>
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+/* ============================================================================
+ * 26. Polygons3DChart — ECharts-GL `polygons3D`
+ * ========================================================================== */
+export interface Polygons3DChartProps<TDatum = Record<string, unknown>> extends EChartsCommonProps {
+  readonly data?: readonly TDatum[];
+  readonly polygons?: readonly Polygon3DSpec[];
+  readonly heightField?: string;
+  readonly valueField?: string;
+  readonly categoryField?: string;
+  readonly labelField?: string;
+  readonly yawDeg?: number;
+  readonly pitchDeg?: number;
+}
+
+export function Polygons3DChart<TDatum = Record<string, unknown>>(
+  props: Polygons3DChartProps<TDatum>
+): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 660, height: props.height ?? 420 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+  const rawRows = (props._specOverride?.data ?? props.data ?? []) as readonly Record<string, unknown>[];
+  const explicitPolygons = props._specOverride?.polygons3d ?? props.polygons;
+
+  const heightField =
+    props.heightField ??
+    props._specOverride?.zField ??
+    (typeof props._specOverride?.series[0]?.key === "string"
+      ? props._specOverride.series[0].key
+      : "height");
+  const valueField = props.valueField ?? "value";
+  const categoryField = props.categoryField ?? props._specOverride?.series[0]?.categoryKey ?? "category";
+  const labelField = props.labelField ?? props._specOverride?.x?.field ?? "label";
+  const initYaw = props.yawDeg ?? props._specOverride?.yawDeg ?? -36;
+  const initPitch = props.pitchDeg ?? props._specOverride?.pitchDeg ?? 32;
+  const orbit = useOrbitAngles(initYaw, initPitch, [10, 74]);
+
+  const polygonsList = useMemo<readonly Polygon3DSpec[]>(() => {
+    if (explicitPolygons && explicitPolygons.length > 0) return explicitPolygons;
+    return rawRows.map((r, idx) => {
+      const h = numAt(r, heightField, numAt(r, "z", 20 + (idx % 5) * 15));
+      const val = isFiniteNumber(r[valueField]) ? (r[valueField] as number) : h;
+      const cat = r[categoryField] != null ? String(r[categoryField]) : undefined;
+      const lbl = String(r[labelField] ?? r.name ?? r.id ?? `Block ${idx + 1}`);
+      const color = typeof r.color === "string" ? r.color : undefined;
+
+      if (Array.isArray(r.vertices) && r.vertices.length >= 3) {
+        const verts: [number, number][] = [];
+        for (const v of r.vertices) {
+          if (Array.isArray(v) && v.length >= 2) {
+            verts.push([Number(v[0]) || 0, Number(v[1]) || 0]);
+          }
+        }
+        if (verts.length >= 3) {
+          return {
+            id: String(r.id ?? `poly-${idx}`),
+            label: lbl,
+            vertices: verts,
+            height: h,
+            value: val,
+            ...(cat ? { category: cat } : {}),
+            ...(color ? { color } : {})
+          };
+        }
+      }
+
+      const cx = numAt(r, "x", (idx % 4) * 24 + 12);
+      const cy = numAt(r, "y", Math.floor(idx / 4) * 24 + 12);
+      const wHalf = Math.max(1, numAt(r, "width", numAt(r, "w", 14))) / 2;
+      const dHalf = Math.max(1, numAt(r, "depth", numAt(r, "d", 14))) / 2;
+      return {
+        id: String(r.id ?? `poly-${idx}`),
+        label: lbl,
+        vertices: [
+          [cx - wHalf, cy - dHalf],
+          [cx + wHalf, cy - dHalf],
+          [cx + wHalf, cy + dHalf],
+          [cx - wHalf, cy + dHalf]
+        ],
+        height: h,
+        value: val,
+        ...(cat ? { category: cat } : {}),
+        ...(color ? { color } : {})
+      };
+    });
+  }, [explicitPolygons, rawRows, heightField, valueField, categoryField, labelField]);
+
+  const synthRows = useMemo<readonly Record<string, unknown>[]>(
+    () =>
+      rawRows.length > 0
+        ? rawRows
+        : polygonsList.map((p, i) => ({
+            [labelField]: p.label ?? p.id ?? `P${i + 1}`,
+            [heightField]: p.height,
+            [valueField]: p.value ?? p.height,
+            ...(p.category ? { [categoryField]: p.category } : {})
+          })),
+    [rawRows, polygonsList, labelField, heightField, valueField, categoryField]
+  );
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "polygons3d",
+        ...(props.title ? { title: props.title } : {}),
+        zField: heightField,
+        yawDeg: initYaw,
+        pitchDeg: initPitch,
+        polygons3d: polygonsList,
+        data: synthRows,
+        x: { field: labelField },
+        series: [
+          {
+            id: heightField,
+            mark: "polygons3d",
+            key: heightField,
+            ...(categoryField ? { categoryKey: categoryField } : {}),
+            label: humanizeKey(heightField)
+          }
+        ]
+      },
+    [
+      props._specOverride,
+      props.id,
+      props.title,
+      heightField,
+      initYaw,
+      initPitch,
+      polygonsList,
+      synthRows,
+      labelField,
+      categoryField
+    ]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"), [
+    props.theme,
+    spec.theme
+  ]);
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 24, right: 28, bottom: 28, left: 28 } }),
+    [width, height]
+  );
+
+  const pw = viewport.plotBox.width;
+  const ph = viewport.plotBox.height;
+  const boxScale = Math.min(pw, ph) * 0.63;
+  const projector = useMemo(
+    () =>
+      create3DProjector({
+        centerX: pw / 2,
+        centerY: ph * 0.54,
+        scale: boxScale,
+        yawDeg: orbit.yaw,
+        pitchDeg: orbit.pitch
+      }),
+    [pw, ph, boxScale, orbit.yaw, orbit.pitch]
+  );
+
+  const { facesSorted, items, bounds, categories } = useMemo(() => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let maxH = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const catSet = new Set<string>();
+
+    for (const p of polygonsList) {
+      if (p.height > maxH) maxH = p.height;
+      const v = p.value ?? p.height;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+      if (p.category) catSet.add(p.category);
+      for (const [vx, vy] of p.vertices) {
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+      }
+    }
+
+    if (!Number.isFinite(minX)) {
+      minX = 0;
+      maxX = 100;
+      minY = 0;
+      maxY = 100;
+      maxH = 100;
+      minV = 0;
+      maxV = 100;
+    }
+    const spanX = maxX - minX || 1;
+    const spanY = maxY - minY || 1;
+    const spanH = Math.max(1e-6, maxH);
+    const spanV = maxV - minV || 1;
+    const cats = [...catSet];
+
+    const stops = [
+      themeTokens.palette[0] ?? "#2563eb",
+      themeTokens.palette[1] ?? "#0d9488",
+      themeTokens.palette[2] ?? "#d97706",
+      themeTokens.palette[3] ?? "#e11d48"
+    ];
+
+    interface PolyFaceDraw {
+      readonly polyIndex: number;
+      readonly face: Extruded3DFace;
+      readonly fill: string;
+      readonly stroke: string;
+    }
+
+    interface PolyItemMeta {
+      readonly index: number;
+      readonly label: string;
+      readonly height: number;
+      readonly value: number;
+      readonly category: string | undefined;
+      readonly color: string;
+      readonly topX: number;
+      readonly topY: number;
+    }
+
+    const drawFaces: PolyFaceDraw[] = [];
+    const itemMetas: PolyItemMeta[] = [];
+
+    polygonsList.forEach((p, idx) => {
+      const normVerts = p.vertices.map(([vx, vy]) => [
+        0.06 + ((vx - minX) / spanX) * 0.88,
+        0.06 + ((vy - minY) / spanY) * 0.88
+      ] as const);
+      const topZ = Math.max(0.03, Math.min(0.95, (Math.max(0, p.height) / spanH) * 0.9));
+      const val = p.value ?? p.height;
+      const baseColor =
+        p.color ??
+        (p.category
+          ? (themeTokens.palette[cats.indexOf(p.category) % themeTokens.palette.length] ?? "#2563eb")
+          : multiStopInterpolate(stops, (val - minV) / spanV));
+
+      let cx = 0;
+      let cy = 0;
+      for (const [nx, ny] of normVerts) {
+        cx += nx;
+        cy += ny;
+      }
+      cx /= Math.max(1, normVerts.length);
+      cy /= Math.max(1, normVerts.length);
+      const roofAnchor = projector.project(cx, cy, topZ);
+
+      itemMetas.push({
+        index: idx,
+        label: p.label ?? p.id ?? `Polygon ${idx + 1}`,
+        height: p.height,
+        value: val,
+        category: p.category,
+        color: baseColor,
+        topX: roofAnchor.sx,
+        topY: roofAnchor.sy
+      });
+
+      const faces = projectExtrudedPolygon3D(normVerts, 0, topZ, projector);
+      for (const face of faces) {
+        drawFaces.push({
+          polyIndex: idx,
+          face,
+          fill: shadeColor(baseColor, face.shadeFactor),
+          stroke:
+            face.kind === "roof"
+              ? themeTokens.background
+              : shadeColor(baseColor, face.shadeFactor * 0.82)
+        });
+      }
+    });
+
+    drawFaces.sort((a, b) => b.face.depth - a.face.depth);
+
+    return {
+      facesSorted: drawFaces,
+      items: itemMetas,
+      categories: cats,
+      bounds: { minX, maxX, minY, maxY, maxH }
+    };
+  }, [polygonsList, projector, themeTokens]);
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="polygons3d"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={items.length}
+      seriesCount={Math.max(1, categories.length)}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(dIdx) => {
+        const it = items[dIdx];
+        if (!it) return null;
+        return {
+          xLabel: it.label,
+          px: viewport.plotBox.x + it.topX,
+          py: viewport.plotBox.y + it.topY,
+          items: [
+            {
+              seriesId: heightField,
+              label: it.category ? `${it.category} · ${humanizeKey(heightField)}` : humanizeKey(heightField),
+              color: it.color,
+              value: it.height,
+              formattedValue: formatValue(it.height, "compact")
+            }
+          ]
+        };
+      }}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          style={{ cursor: orbit.isDragging ? "grabbing" : "grab" }}
+          onPointerDown={orbit.onPointerDown}
+          onPointerMove={orbit.onPointerMove}
+          onPointerUp={orbit.onPointerUp}
+          onPointerLeave={orbit.onPointerUp}
+        >
+          <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
+          <Box3DBackFrame
+            projector={projector}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
+            xLabel="Footprint X"
+            yLabel="Footprint Y"
+            zLabel={humanizeKey(heightField)}
+            xDomain={[formatValue(bounds.minX, "compact"), formatValue(bounds.maxX, "compact")]}
+            yDomain={[formatValue(bounds.minY, "compact"), formatValue(bounds.maxY, "compact")]}
+            zDomain={["0", formatValue(bounds.maxH, "compact")]}
+          />
+          {facesSorted.map((entry, fIdx) => {
+            const meta = items[entry.polyIndex]!;
+            return (
+              <polygon
+                key={`p3d-${fIdx}`}
+                {...(entry.face.kind === "roof" ? { "data-glimmer-role": "datum" } : {})}
+                points={entry.face.pointsAttr}
+                fill={entry.fill}
+                stroke={entry.stroke}
+                strokeWidth={entry.face.kind === "roof" ? 0.9 : 0.5}
+                strokeLinejoin="round"
+                onPointerMove={() =>
+                  ctx.setInteraction({
+                    mode: "hovering",
+                    activeIndex: meta.index,
+                    focusedSeriesIndex: 0,
+                    activeXLabel: meta.label,
+                    pointerX: viewport.plotBox.x + meta.topX,
+                    pointerY: viewport.plotBox.y + meta.topY,
+                    items: [
+                      {
+                        seriesId: heightField,
+                        label: meta.category
+                          ? `${meta.category} (${humanizeKey(heightField)})`
+                          : humanizeKey(heightField),
+                        color: meta.color,
+                        value: meta.height,
+                        formattedValue: formatValue(meta.height, "compact")
+                      }
+                    ]
+                  })
+                }
+              />
+            );
+          })}
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
+        </g>
+      )}
+    </ChartRoot>
+  );
+}
+
+/* ============================================================================
+ * 27. Graph3DChart — ECharts-GL `graphGL` / 3D Force-Directed Network
+ * ========================================================================== */
+export interface Graph3DChartProps extends EChartsCommonProps {
+  readonly nodes?: readonly GraphNodeInput[];
+  readonly links?: readonly GraphLinkInput[];
+  readonly yawDeg?: number;
+  readonly pitchDeg?: number;
+  readonly iterations?: number;
+  readonly showLabels?: boolean;
+  readonly showDropLines?: boolean;
+}
+
+export function Graph3DChart(props: Graph3DChartProps): React.ReactElement {
+  const [size, setSize] = useState({ width: props.width ?? 660, height: props.height ?? 440 });
+  const width = props.width ?? size.width;
+  const height = props.height ?? size.height;
+
+  const nodes = props._specOverride?.graph?.nodes ?? props.nodes ?? [];
+  const links = props._specOverride?.graph?.links ?? props.links ?? [];
+  const initYaw = props.yawDeg ?? props._specOverride?.yawDeg ?? -34;
+  const initPitch = props.pitchDeg ?? props._specOverride?.pitchDeg ?? 24;
+  const iterations = props.iterations ?? 90;
+  const showLabels = props.showLabels ?? props._specOverride?.showLabels ?? true;
+  const showDropLines = props.showDropLines ?? false;
+  const orbit = useOrbitAngles(initYaw, initPitch);
+
+  const synthRows = useMemo<readonly Record<string, unknown>[]>(
+    () =>
+      nodes.map((n) => ({
+        id: n.id,
+        label: n.label ?? n.id,
+        group: n.group ?? "default",
+        value: n.value ?? 1
+      })),
+    [nodes]
+  );
+
+  const spec = useMemo<ChartSpec<Record<string, unknown>>>(
+    () =>
+      props._specOverride ?? {
+        ...(props.id ? { id: props.id } : {}),
+        kind: "graph3d",
+        ...(props.title ? { title: props.title } : {}),
+        yawDeg: initYaw,
+        pitchDeg: initPitch,
+        ...(props.showLabels !== undefined ? { showLabels: props.showLabels } : {}),
+        graph: { nodes, links },
+        data: synthRows,
+        x: { field: "label" },
+        series: [{ id: "value", mark: "graph3d", key: "value", label: "Connections" }]
+      },
+    [props._specOverride, props.id, props.title, initYaw, initPitch, props.showLabels, nodes, links, synthRows]
+  );
+
+  const digest = useMemo(() => computeChartDigest(spec), [spec]);
+  const themeTokens = useMemo(() => resolveThemeTokens(props.theme ?? spec.theme ?? "auto"), [
+    props.theme,
+    spec.theme
+  ]);
+  const viewport = useMemo(
+    () => solveAutoMargins({ width, height, userMargin: { top: 24, right: 26, bottom: 28, left: 26 } }),
+    [width, height]
+  );
+
+  const pw = viewport.plotBox.width;
+  const ph = viewport.plotBox.height;
+  const boxScale = Math.min(pw, ph) * 0.62;
+
+  const layout3d = useMemo(
+    () => computeForceGraph3DLayout(nodes, links, iterations),
+    [nodes, links, iterations]
+  );
+
+  const projector = useMemo(
+    () =>
+      create3DProjector({
+        centerX: pw / 2,
+        centerY: ph * 0.52,
+        scale: boxScale,
+        yawDeg: orbit.yaw,
+        pitchDeg: orbit.pitch
+      }),
+    [pw, ph, boxScale, orbit.yaw, orbit.pitch]
+  );
+
+  const { groups, projectedNodes, renderQueue } = useMemo(() => {
+    const grpSet = new Set<string>();
+    for (const n of layout3d.nodes) {
+      if (n.group) grpSet.add(n.group);
+    }
+    const grps = [...grpSet];
+
+    const pNodes = layout3d.nodes.map((n, idx) => {
+      const p3 = projector.project(n.nx, n.ny, n.nz);
+      const fl = projector.project(n.nx, n.ny, 0);
+      const grpIdx = n.group ? Math.max(0, grps.indexOf(n.group)) : idx;
+      const color =
+        n.color ?? (themeTokens.palette[grpIdx % themeTokens.palette.length] ?? "#2563eb");
+      return {
+        ...n,
+        index: idx,
+        displayLabel: n.label ?? n.id,
+        sx: p3.sx,
+        sy: p3.sy,
+        depth: p3.depth,
+        floorX: fl.sx,
+        floorY: fl.sy,
+        color
+      };
+    });
+
+    type QueueItem =
+      | {
+          readonly type: "edge";
+          readonly key: string;
+          readonly depth: number;
+          readonly x1: number;
+          readonly y1: number;
+          readonly x2: number;
+          readonly y2: number;
+          readonly weight: number;
+          readonly color: string;
+        }
+      | {
+          readonly type: "node";
+          readonly key: string;
+          readonly depth: number;
+          readonly node: (typeof pNodes)[number];
+        };
+
+    const queue: QueueItem[] = [];
+    for (let i = 0; i < layout3d.links.length; i++) {
+      const lk = layout3d.links[i]!;
+      const src = pNodes[lk.sourceIndex];
+      const tgt = pNodes[lk.targetIndex];
+      if (!src || !tgt) continue;
+      queue.push({
+        type: "edge",
+        key: `e3d-${i}`,
+        depth: (src.depth + tgt.depth) * 0.5 + 0.004,
+        x1: src.sx,
+        y1: src.sy,
+        x2: tgt.sx,
+        y2: tgt.sy,
+        weight: Math.max(1, Math.min(3.2, 0.9 + Math.sqrt(lk.value ?? lk.weight ?? 1) * 0.45)),
+        color: src.color
+      });
+    }
+
+    for (const nd of pNodes) {
+      queue.push({
+        type: "node",
+        key: `n3d-${nd.id}`,
+        depth: nd.depth,
+        node: nd
+      });
+    }
+
+    queue.sort((a, b) => b.depth - a.depth);
+
+    return {
+      groups: grps,
+      projectedNodes: pNodes,
+      renderQueue: queue
+    };
+  }, [layout3d, projector, themeTokens.palette]);
+
+  return (
+    <ChartRoot
+      {...(props.id ? { id: props.id } : {})}
+      kind="graph3d"
+      {...(spec.title ? { title: spec.title } : {})}
+      {...(props.width !== undefined ? { width: props.width } : {})}
+      {...(props.height !== undefined ? { height: props.height } : {})}
+      {...(props.theme ? { theme: props.theme } : {})}
+      viewport={viewport}
+      digest={digest}
+      emitDigest={props.digest !== false}
+      itemCount={projectedNodes.length}
+      seriesCount={Math.max(1, groups.length)}
+      onContainerMeasure={setSize}
+      resolveKeyboardItems={(dIdx) => {
+        const nd = projectedNodes[dIdx];
+        if (!nd) return null;
+        return {
+          xLabel: nd.displayLabel,
+          px: viewport.plotBox.x + nd.sx,
+          py: viewport.plotBox.y + nd.sy,
+          items: [
+            {
+              seriesId: nd.group ?? "graph3d",
+              label: nd.group ? `${nd.group} · Degree` : "Degree",
+              color: nd.color,
+              value: nd.degree,
+              formattedValue: `${nd.degree} links${nd.value !== undefined ? ` (${formatValue(nd.value, "compact")})` : ""}`
+            }
+          ]
+        };
+      }}
+      htmlOverlaySlot={(ctx) => <RenderTooltipOverlay ctx={ctx} />}
+    >
+      {(ctx) => (
+        <g
+          transform={`translate(${viewport.plotBox.x},${viewport.plotBox.y})`}
+          style={{ cursor: orbit.isDragging ? "grabbing" : "grab" }}
+          onPointerDown={orbit.onPointerDown}
+          onPointerMove={orbit.onPointerMove}
+          onPointerUp={orbit.onPointerUp}
+          onPointerLeave={orbit.onPointerUp}
+        >
+          <rect x={0} y={0} width={pw} height={ph} fill="transparent" />
+          <Box3DBackFrame
+            projector={projector}
+            gridColor={themeTokens.gridColor}
+            borderColor={themeTokens.axisColor}
+            mutedText={themeTokens.mutedForeground}
+            xLabel="Force X"
+            yLabel="Force Y"
+            zLabel="Force Z"
+          />
+          {showDropLines &&
+            projectedNodes.map((nd) => (
+              <line
+                key={`g3d-drop-${nd.id}`}
+                x1={nd.floorX}
+                y1={nd.floorY}
+                x2={nd.sx}
+                y2={nd.sy}
+                stroke={nd.color}
+                strokeOpacity={0.18}
+                strokeDasharray="2 2"
+              />
+            ))}
+          {renderQueue.map((item) => {
+            if (item.type === "edge") {
+              return (
+                <line
+                  key={item.key}
+                  x1={item.x1}
+                  y1={item.y1}
+                  x2={item.x2}
+                  y2={item.y2}
+                  stroke={item.color}
+                  strokeOpacity={0.38}
+                  strokeWidth={item.weight}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              );
+            }
+            const nd = item.node;
+            return (
+              <g
+                key={item.key}
+                data-glimmer-role="datum"
+                onPointerMove={() =>
+                  ctx.setInteraction({
+                    mode: "hovering",
+                    activeIndex: nd.index,
+                    focusedSeriesIndex: 0,
+                    activeXLabel: nd.displayLabel,
+                    pointerX: viewport.plotBox.x + nd.sx,
+                    pointerY: viewport.plotBox.y + nd.sy,
+                    items: [
+                      {
+                        seriesId: nd.group ?? "graph3d",
+                        label: nd.group ? `Group: ${nd.group}` : "Connections",
+                        color: nd.color,
+                        value: nd.value ?? nd.degree,
+                        formattedValue: `${nd.degree} links${nd.value !== undefined ? ` · val ${formatValue(nd.value, "compact")}` : ""}`
+                      }
+                    ]
+                  })
+                }
+              >
+                <circle
+                  cx={nd.sx}
+                  cy={nd.sy}
+                  r={nd.radius}
+                  fill={nd.color}
+                  stroke={themeTokens.background}
+                  strokeWidth={1.2}
+                />
+                <circle
+                  cx={nd.sx - nd.radius * 0.3}
+                  cy={nd.sy - nd.radius * 0.3}
+                  r={nd.radius * 0.32}
+                  fill="#ffffff"
+                  fillOpacity={0.5}
+                  pointerEvents="none"
+                />
+                {showLabels && (projectedNodes.length <= 24 || nd.degree >= 2) && (
+                  <text
+                    x={nd.sx}
+                    y={nd.sy - nd.radius - 4}
+                    textAnchor="middle"
+                    fontSize={10}
+                    fontWeight={600}
+                    fill={themeTokens.foreground}
+                    stroke={themeTokens.background}
+                    strokeWidth={2.4}
+                    paintOrder="stroke"
+                    pointerEvents="none"
+                  >
+                    {nd.displayLabel}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          <Box3DFrontFrame projector={projector} borderColor={themeTokens.axisColor} />
+          {/* Compact group legend */}
+          {groups.length > 1 && (
+            <g transform="translate(8, 10)" pointerEvents="none">
+              {groups.slice(0, 6).map((gName, gi) => {
+                const col = themeTokens.palette[gi % themeTokens.palette.length] ?? "#2563eb";
+                return (
+                  <g key={`g3d-leg-${gName}`} transform={`translate(${gi * 88}, 0)`}>
+                    <circle cx={5} cy={5} r={4.2} fill={col} />
+                    <text x={13} y={8.5} fontSize={10} fill={themeTokens.mutedForeground}>
+                      {gName}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
         </g>
       )}
     </ChartRoot>

@@ -231,4 +231,61 @@ describe("@glimmercn/digest", () => {
     expect(computeChartDigest(hlcSpec).status).toBe("ready");
     expect(specToTsx(hlcSpec)).toContain("HlcChart");
   });
+
+  it("validates, digests, schemas, and compiles TSX for all 16 remaining ECharts & ECharts-GL kinds", () => {
+    const schema = getChartSpecJsonSchema();
+    const kindEnum =
+      (schema.properties as Record<string, { enum?: readonly string[] }>).kind?.enum ?? [];
+    for (const k of [
+      "lines",
+      "profile",
+      "errorBar",
+      "profit",
+      "contour",
+      "stage",
+      "segmentedDonut",
+      "liquidFill",
+      "calendarPie",
+      "cartesianGraph",
+      "orthogonalTree",
+      "speedometerGauge",
+      "gradeGauge",
+      "map3d",
+      "polygons3d",
+      "graph3d"
+    ]) {
+      expect(kindEnum, `schema enum contains ${k}`).toContain(k);
+    }
+
+    const echartsFixtureChecks: readonly { id: string; expectedKind: string; expectedTsxTag: string }[] = [
+      { id: "lines-geo-airlines", expectedKind: "lines", expectedTsxTag: "<LinesChart" },
+      { id: "profile-cpu-swimlanes", expectedKind: "profile", expectedTsxTag: "<ProfileChart" },
+      { id: "errorbar-confidence", expectedKind: "errorBar", expectedTsxTag: "<ErrorBarChart" },
+      { id: "profit-variable-width", expectedKind: "profit", expectedTsxTag: "<ProfitChart" },
+      { id: "contour-density-isolines", expectedKind: "contour", expectedTsxTag: "<ContourChart" },
+      { id: "stage-sleep-timeline", expectedKind: "stage", expectedTsxTag: "<StageChart" },
+      { id: "segmented-donut-blocks", expectedKind: "segmentedDonut", expectedTsxTag: "<SegmentedDonutChart" },
+      { id: "liquid-fill-reservoir", expectedKind: "liquidFill", expectedTsxTag: "<LiquidFillChart" },
+      { id: "calendar-pie-activity", expectedKind: "calendarPie", expectedTsxTag: "<CalendarPieChart" },
+      { id: "cartesian-graph-dag", expectedKind: "cartesianGraph", expectedTsxTag: "<CartesianGraphChart" },
+      { id: "orthogonal-tree-architecture", expectedKind: "orthogonalTree", expectedTsxTag: "<OrthogonalTreeChart" },
+      { id: "speedometer-gauge-telemetry", expectedKind: "speedometerGauge", expectedTsxTag: "<SpeedometerGaugeChart" },
+      { id: "grade-gauge-rating", expectedKind: "gradeGauge", expectedTsxTag: "<GradeGaugeChart" },
+      { id: "map3d-extruded-regions", expectedKind: "map3d", expectedTsxTag: "<Map3DChart" },
+      { id: "polygons3d-urban-blocks", expectedKind: "polygons3d", expectedTsxTag: "<Polygons3DChart" },
+      { id: "graph3d-cluster-topology", expectedKind: "graph3d", expectedTsxTag: "<Graph3DChart" }
+    ];
+
+    for (const check of echartsFixtureChecks) {
+      const fixture = getPreviewFixture(check.id);
+      expect(fixture, check.id).toBeDefined();
+      const validation = validateChartSpec(fixture!.spec);
+      expect(validation.valid, `${check.id} valid`).toBe(true);
+      const digest = computeChartDigest(fixture!.spec);
+      expect(digest.kind).toBe(check.expectedKind);
+      expect(digest.status).toBe("ready");
+      const tsx = specToTsx(fixture!.spec);
+      expect(tsx).toContain(check.expectedTsxTag);
+    }
+  });
 });

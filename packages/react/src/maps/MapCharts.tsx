@@ -73,6 +73,70 @@ function getNum(row: Record<string, unknown> | undefined, key: string): number |
   return isFiniteNumber(v) ? v : null;
 }
 
+const MAP_COORD_KEYS = new Set([
+  "lon",
+  "lng",
+  "lat",
+  "fromLon",
+  "fromLat",
+  "toLon",
+  "toLat"
+]);
+
+function inferMapJoinField(
+  rows: readonly Record<string, unknown>[],
+  explicit?: string
+): string | undefined {
+  if (explicit) return explicit;
+  if (rows.length === 0) return "code";
+  const keySet = new Set<string>();
+  const stringKeys: string[] = [];
+  const limit = Math.min(rows.length, 25);
+  for (let i = 0; i < limit; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== "object") continue;
+    for (const [k, v] of Object.entries(r)) {
+      keySet.add(k);
+      if (typeof v === "string" && !stringKeys.includes(k)) {
+        stringKeys.push(k);
+      }
+    }
+  }
+  for (const candidate of ["code", "name", "label", "region", "id", "from"]) {
+    if (keySet.has(candidate)) return candidate;
+  }
+  return stringKeys[0];
+}
+
+function inferMapValueField(
+  rows: readonly Record<string, unknown>[],
+  explicit?: string
+): { valueField: string; hasFieldInData: boolean } {
+  if (explicit) return { valueField: explicit, hasFieldInData: true };
+  if (rows.length === 0) return { valueField: "value", hasFieldInData: true };
+  const keySet = new Set<string>();
+  const numericKeys: string[] = [];
+  const limit = Math.min(rows.length, 25);
+  for (let i = 0; i < limit; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== "object") continue;
+    for (const [k, v] of Object.entries(r)) {
+      keySet.add(k);
+      if (
+        typeof v === "number" &&
+        Number.isFinite(v) &&
+        !MAP_COORD_KEYS.has(k) &&
+        !numericKeys.includes(k)
+      ) {
+        numericKeys.push(k);
+      }
+    }
+  }
+  if (keySet.has("value")) return { valueField: "value", hasFieldInData: true };
+  if (numericKeys[0]) return { valueField: numericKeys[0], hasFieldInData: true };
+  return { valueField: "value", hasFieldInData: false };
+}
+
 function inferMapMode(
   spec?: ChartSpec<Record<string, unknown>>,
   explicit?: MapSeriesMode
@@ -113,10 +177,19 @@ export function MapChart<TDatum = Record<string, unknown>>(
     props.features ?? props._specOverride?.geoFeatures ?? WORLD_REGIONS_GEOJSON.features;
   const projectionType: GeoProjectionType =
     props.projection ?? props._specOverride?.projection ?? "naturalEarth";
-  const joinBy = props.joinBy ?? props._specOverride?.x?.field ?? "code";
+  const explicitJoinBy = props.joinBy ?? props._specOverride?.x?.field;
+  const inferredXField = useMemo(
+    () => inferMapJoinField(rows, explicitJoinBy),
+    [rows, explicitJoinBy]
+  );
+  const joinBy = inferredXField ?? "code";
   const series0 = props._specOverride?.series[0];
-  const valueField =
-    props.valueField ?? (typeof series0?.key === "string" ? series0.key : "value");
+  const explicitValueField =
+    props.valueField ?? (typeof series0?.key === "string" ? series0.key : undefined);
+  const { valueField, hasFieldInData: hasValueFieldInData } = useMemo(
+    () => inferMapValueField(rows, explicitValueField),
+    [rows, explicitValueField]
+  );
   const mode = inferMapMode(props._specOverride, props.mode);
   const clusterMarkers = props.clusterMarkers ?? props._specOverride?.clusterMarkers ?? false;
   const clusterRadius = props.clusterRadius ?? 28;
@@ -141,8 +214,12 @@ export function MapChart<TDatum = Record<string, unknown>>(
         ...(clusterMarkers ? { clusterMarkers } : {}),
         ...(colorAxisScale !== "linear" ? { colorAxisScale } : {}),
         ...(props.colorAxisSteps !== undefined ? { colorAxisSteps } : {}),
-        x: { field: joinBy },
-        series: [{ id: valueField, mark: mode, key: valueField }]
+        ...(inferredXField ? { x: { field: inferredXField } } : {}),
+        series: [
+          hasValueFieldInData
+            ? { id: valueField, mark: mode, key: valueField }
+            : { id: "markers", mark: mode, key: () => 1 }
+        ]
       },
     [
       props._specOverride,
@@ -155,7 +232,8 @@ export function MapChart<TDatum = Record<string, unknown>>(
       colorAxisScale,
       colorAxisSteps,
       props.colorAxisSteps,
-      joinBy,
+      inferredXField,
+      hasValueFieldInData,
       valueField,
       mode
     ]

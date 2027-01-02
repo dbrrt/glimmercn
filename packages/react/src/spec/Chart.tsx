@@ -137,10 +137,28 @@ import {
   Bar3DGridChart,
   FlowFieldChart,
   Globe3DChart,
+  Graph3DChart,
   Line3DChart,
+  Map3DChart,
+  Polygons3DChart,
   Scatter3DChart,
   Surface3DChart
 } from "../echarts/ECharts3DCharts.js";
+import {
+  CalendarPieChart,
+  CartesianGraphChart,
+  ContourChart,
+  ErrorBarChart,
+  GradeGaugeChart,
+  LinesChart,
+  LiquidFillChart,
+  OrthogonalTreeChart,
+  ProfileChart,
+  ProfitChart,
+  SegmentedDonutChart,
+  SpeedometerGaugeChart,
+  StageChart
+} from "../echarts/EChartsCustomCharts.js";
 
 export interface ChartProps<TDatum = Record<string, unknown>> {
   readonly spec: ChartSpec<TDatum>;
@@ -609,6 +627,54 @@ export function Chart<TDatum = Record<string, unknown>>(
   if (spec.kind === "flowGL") {
     return <FlowFieldChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
   }
+  if (spec.kind === "lines") {
+    return <LinesChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "profile") {
+    return <ProfileChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "errorBar") {
+    return <ErrorBarChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "profit") {
+    return <ProfitChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "contour") {
+    return <ContourChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "stage") {
+    return <StageChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "segmentedDonut") {
+    return <SegmentedDonutChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "liquidFill") {
+    return <LiquidFillChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "calendarPie") {
+    return <CalendarPieChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "cartesianGraph") {
+    return <CartesianGraphChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "orthogonalTree") {
+    return <OrthogonalTreeChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "speedometerGauge") {
+    return <SpeedometerGaugeChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "gradeGauge") {
+    return <GradeGaugeChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "map3d") {
+    return <Map3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "polygons3d") {
+    return <Polygons3DChart data={spec.data} _specOverride={overrideSpec} {...sizeProps} />;
+  }
+  if (spec.kind === "graph3d") {
+    return <Graph3DChart _specOverride={overrideSpec} {...sizeProps} />;
+  }
 
   return (
     <BaseCartesianChart
@@ -990,8 +1056,54 @@ export function extractChartSpec(
     element.type === MapLineChart ||
     element.type === MapMarkerChart
   ) {
-    const joinBy = typeof p.joinBy === "string" ? p.joinBy : "code";
-    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    const mapCoordKeys = new Set([
+      "lon",
+      "lng",
+      "lat",
+      "fromLon",
+      "fromLat",
+      "toLon",
+      "toLat"
+    ]);
+    const keySet = new Set<string>();
+    const stringKeys: string[] = [];
+    const numericKeys: string[] = [];
+    const limit = Math.min(data.length, 25);
+    for (let i = 0; i < limit; i++) {
+      const r = data[i];
+      if (!r || typeof r !== "object") continue;
+      for (const [k, v] of Object.entries(r)) {
+        keySet.add(k);
+        if (typeof v === "string" && !stringKeys.includes(k)) {
+          stringKeys.push(k);
+        } else if (
+          typeof v === "number" &&
+          Number.isFinite(v) &&
+          !mapCoordKeys.has(k) &&
+          !numericKeys.includes(k)
+        ) {
+          numericKeys.push(k);
+        }
+      }
+    }
+    const inferredXField =
+      typeof p.joinBy === "string"
+        ? p.joinBy
+        : data.length === 0
+          ? "code"
+          : (["code", "name", "label", "region", "id", "from"].find((c) => keySet.has(c)) ??
+            stringKeys[0]);
+    const hasValueField =
+      typeof p.valueField === "string" ||
+      data.length === 0 ||
+      keySet.has("value") ||
+      numericKeys.length > 0;
+    const valueField =
+      typeof p.valueField === "string"
+        ? p.valueField
+        : keySet.has("value") || data.length === 0
+          ? "value"
+          : (numericKeys[0] ?? "value");
     const mode =
       typeof p.mode === "string"
         ? (p.mode as ChartSpec["series"][number]["mark"])
@@ -1017,8 +1129,12 @@ export function extractChartSpec(
         : {}),
       ...(typeof p.colorAxisSteps === "number" ? { colorAxisSteps: p.colorAxisSteps } : {}),
       ...(typeof p.linkField === "string" ? { linkField: p.linkField } : {}),
-      x: { field: joinBy },
-      series: [{ id: valueField, mark: mode, key: valueField }]
+      ...(inferredXField ? { x: { field: inferredXField } } : {}),
+      series: [
+        hasValueField
+          ? { id: valueField, mark: mode, key: valueField }
+          : { id: "markers", mark: mode, key: () => 1 }
+      ]
     };
   }
 
@@ -1716,6 +1832,368 @@ export function extractChartSpec(
       data,
       x: { field: xField },
       series: [{ id: "speed", mark: "flowGL", key: vxField, yField }]
+    };
+  }
+
+  if (element.type === LinesChart) {
+    const sample = data[0] ?? {};
+    const inferredGeo =
+      "fromLon" in sample || "toLon" in sample || "lon1" in sample || Boolean(p.features);
+    const mode =
+      p.mode === "geo" || p.mode === "cartesian"
+        ? p.mode
+        : inferredGeo
+          ? "geo"
+          : "cartesian";
+    const labelField = typeof p.labelField === "string" ? p.labelField : "route";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "lines",
+      linesMode: mode,
+      ...(title ? { title } : {}),
+      ...(Array.isArray(p.features)
+        ? { geoFeatures: p.features as ChartSpec["geoFeatures"] }
+        : {}),
+      data,
+      x: { field: labelField },
+      series: [
+        {
+          id: valueField,
+          mark: "lines",
+          key: valueField,
+          ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ProfileChart) {
+    const categoryField = typeof p.categoryField === "string" ? p.categoryField : "category";
+    const startField = typeof p.startField === "string" ? p.startField : "start";
+    const endField = typeof p.endField === "string" ? p.endField : "end";
+    const groupField = typeof p.groupField === "string" ? p.groupField : "group";
+    const unit = typeof p.unit === "string" ? p.unit : undefined;
+    return {
+      ...(id ? { id } : {}),
+      kind: "profile",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: categoryField },
+      series: [
+        {
+          id: endField,
+          mark: "profile",
+          key: endField,
+          lowKey: startField,
+          highKey: endField,
+          categoryKey: groupField,
+          ...(unit ? { unit } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ErrorBarChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "category";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    const lowField = typeof p.lowField === "string" ? p.lowField : "low";
+    const highField = typeof p.highField === "string" ? p.highField : "high";
+    const primaryMark =
+      p.primaryMark === "bar" || p.primaryMark === "scatter" ? p.primaryMark : "bar";
+    return {
+      ...(id ? { id } : {}),
+      kind: "errorBar",
+      errorPrimaryMark: primaryMark,
+      ...(title ? { title } : {}),
+      data,
+      x: { field: xField },
+      series: [
+        {
+          id: valueField,
+          mark: "errorBar",
+          key: valueField,
+          lowKey: lowField,
+          highKey: highField,
+          ...(typeof p.format === "string" ? { format: p.format as ValueFormatPreset } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ProfitChart) {
+    const categoryField = typeof p.categoryField === "string" ? p.categoryField : "name";
+    const profitField = typeof p.profitField === "string" ? p.profitField : "profit";
+    const widthField = typeof p.widthField === "string" ? p.widthField : "volume";
+    return {
+      ...(id ? { id } : {}),
+      kind: "profit",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: categoryField },
+      series: [
+        {
+          id: profitField,
+          mark: "profit",
+          key: profitField,
+          sizeKey: widthField,
+          ...(typeof p.format === "string" ? { format: p.format as ValueFormatPreset } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === ContourChart) {
+    const xField = typeof p.xField === "string" ? p.xField : "x";
+    const yField = typeof p.yField === "string" ? p.yField : "y";
+    const zField = typeof p.zField === "string" ? p.zField : undefined;
+    const specKey = zField ?? yField;
+    return {
+      ...(id ? { id } : {}),
+      kind: "contour",
+      ...(title ? { title } : {}),
+      ...(zField ? { zField } : {}),
+      ...(typeof p.levels === "number" ? { contourLevels: p.levels } : {}),
+      ...(typeof p.showPoints === "boolean" ? { contourShowPoints: p.showPoints } : {}),
+      data,
+      x: { field: xField },
+      series: [{ id: specKey, mark: "contour", key: specKey, yField }]
+    };
+  }
+
+  if (element.type === StageChart) {
+    const stageField = typeof p.stageField === "string" ? p.stageField : "stage";
+    const startField = typeof p.startField === "string" ? p.startField : "start";
+    const endField = typeof p.endField === "string" ? p.endField : "end";
+    return {
+      ...(id ? { id } : {}),
+      kind: "stage",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: stageField },
+      series: [
+        {
+          id: endField,
+          mark: "stage",
+          key: endField,
+          lowKey: startField,
+          highKey: endField
+        }
+      ]
+    };
+  }
+
+  if (element.type === SegmentedDonutChart) {
+    const cat = typeof p.categoryField === "string" ? p.categoryField : "name";
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    const segRows =
+      data.length > 0
+        ? data
+        : [
+            {
+              [cat]: typeof p.centerLabel === "string" ? p.centerLabel : "Progress",
+              [val]: typeof p.value === "number" ? p.value : 72
+            }
+          ];
+    return {
+      ...(id ? { id } : {}),
+      kind: "segmentedDonut",
+      ...(title ? { title } : {}),
+      ...(typeof p.segmentCount === "number" ? { segmentCount: p.segmentCount } : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      ...(typeof p.centerLabel === "string" ? { centerLabel: p.centerLabel } : {}),
+      data: segRows,
+      x: { field: cat },
+      series: [{ id: val, mark: "segmentedDonut", key: val, categoryKey: cat }]
+    };
+  }
+
+  if (element.type === LiquidFillChart) {
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    const liqRows =
+      data.length > 0
+        ? data
+        : [
+            {
+              label: typeof p.label === "string" ? p.label : "Level",
+              [val]: typeof p.value === "number" ? p.value : 0.64
+            }
+          ];
+    return {
+      ...(id ? { id } : {}),
+      kind: "liquidFill",
+      ...(title ? { title } : {}),
+      ...(p.shape === "circle" || p.shape === "rect" || p.shape === "diamond"
+        ? { liquidShape: p.shape }
+        : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      data: liqRows,
+      series: [{ id: val, mark: "liquidFill", key: val }]
+    };
+  }
+
+  if (element.type === CalendarPieChart) {
+    const dateField = typeof p.dateField === "string" ? p.dateField : "date";
+    const sample = data[0] ?? {};
+    const sliceKeys =
+      Array.isArray(p.sliceFields) && p.sliceFields.length > 0
+        ? (p.sliceFields as readonly string[])
+        : Object.keys(sample).filter((k) => k !== dateField && typeof sample[k] === "number");
+    return {
+      ...(id ? { id } : {}),
+      kind: "calendarPie",
+      ...(title ? { title } : {}),
+      data,
+      x: { field: dateField },
+      series: (sliceKeys.length > 0 ? sliceKeys : ["value"]).map((k) => ({
+        id: k,
+        mark: "calendarPie",
+        key: k
+      }))
+    };
+  }
+
+  if (element.type === CartesianGraphChart) {
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    const links = Array.isArray(p.links) ? p.links : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "cartesianGraph",
+      ...(title ? { title } : {}),
+      data: [],
+      graph: { nodes, links } as ChartSpec["graph"],
+      series: [{ id: "degree", mark: "cartesianGraph", key: "value" }]
+    };
+  }
+
+  if (element.type === OrthogonalTreeChart) {
+    const hierarchyRoot =
+      (p.root as ChartSpec["hierarchyRoot"]) ?? { name: "Root", children: [] };
+    return {
+      ...(id ? { id } : {}),
+      kind: "orthogonalTree",
+      ...(p.orientation === "vertical" || p.orientation === "horizontal"
+        ? { layout: p.orientation }
+        : {}),
+      ...(title ? { title } : {}),
+      data: [],
+      hierarchyRoot,
+      series: [{ id: "value", mark: "orthogonalTree", key: "value" }]
+    };
+  }
+
+  if (element.type === SpeedometerGaugeChart) {
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    const gaugeRows =
+      data.length > 0
+        ? data
+        : [
+            {
+              label: typeof p.label === "string" ? p.label : "Speed",
+              [val]: typeof p.value === "number" ? p.value : 148
+            }
+          ];
+    return {
+      ...(id ? { id } : {}),
+      kind: "speedometerGauge",
+      ...(title ? { title } : {}),
+      ...(typeof p.min === "number" ? { min: p.min } : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      data: gaugeRows,
+      series: [
+        {
+          id: val,
+          mark: "speedometerGauge",
+          key: val,
+          ...(typeof p.unit === "string" ? { unit: p.unit } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === GradeGaugeChart) {
+    const val = typeof p.valueField === "string" ? p.valueField : "value";
+    const gaugeRows =
+      data.length > 0
+        ? data
+        : [
+            {
+              label: typeof p.label === "string" ? p.label : "Rating",
+              [val]: typeof p.value === "number" ? p.value : 82
+            }
+          ];
+    return {
+      ...(id ? { id } : {}),
+      kind: "gradeGauge",
+      ...(title ? { title } : {}),
+      ...(typeof p.min === "number" ? { min: p.min } : {}),
+      ...(typeof p.max === "number" ? { max: p.max } : {}),
+      ...(Array.isArray(p.bands)
+        ? { gradeBands: p.bands as ChartSpec["gradeBands"] }
+        : {}),
+      data: gaugeRows,
+      series: [{ id: val, mark: "gradeGauge", key: val }]
+    };
+  }
+
+  if (element.type === Map3DChart) {
+    const regionField = typeof p.regionField === "string" ? p.regionField : "code";
+    const valueField = typeof p.valueField === "string" ? p.valueField : "value";
+    return {
+      ...(id ? { id } : {}),
+      kind: "map3d",
+      ...(title ? { title } : {}),
+      ...(typeof p.yawDeg === "number" ? { yawDeg: p.yawDeg } : {}),
+      ...(typeof p.pitchDeg === "number" ? { pitchDeg: p.pitchDeg } : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
+      ...(Array.isArray(p.features)
+        ? { geoFeatures: p.features as ChartSpec["geoFeatures"] }
+        : {}),
+      data,
+      x: { field: regionField },
+      series: [{ id: valueField, mark: "map3d", key: valueField }]
+    };
+  }
+
+  if (element.type === Polygons3DChart) {
+    const heightField = typeof p.heightField === "string" ? p.heightField : "height";
+    const labelField = typeof p.labelField === "string" ? p.labelField : "label";
+    return {
+      ...(id ? { id } : {}),
+      kind: "polygons3d",
+      ...(title ? { title } : {}),
+      zField: heightField,
+      ...(typeof p.yawDeg === "number" ? { yawDeg: p.yawDeg } : {}),
+      ...(typeof p.pitchDeg === "number" ? { pitchDeg: p.pitchDeg } : {}),
+      ...(Array.isArray(p.polygons)
+        ? { polygons3d: p.polygons as ChartSpec["polygons3d"] }
+        : {}),
+      data,
+      x: { field: labelField },
+      series: [
+        {
+          id: heightField,
+          mark: "polygons3d",
+          key: heightField,
+          ...(typeof p.categoryField === "string" ? { categoryKey: p.categoryField } : {})
+        }
+      ]
+    };
+  }
+
+  if (element.type === Graph3DChart) {
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    const links = Array.isArray(p.links) ? p.links : [];
+    return {
+      ...(id ? { id } : {}),
+      kind: "graph3d",
+      ...(title ? { title } : {}),
+      ...(typeof p.yawDeg === "number" ? { yawDeg: p.yawDeg } : {}),
+      ...(typeof p.pitchDeg === "number" ? { pitchDeg: p.pitchDeg } : {}),
+      ...(typeof p.showLabels === "boolean" ? { showLabels: p.showLabels } : {}),
+      data: [],
+      graph: { nodes, links } as ChartSpec["graph"],
+      series: [{ id: "value", mark: "graph3d", key: "value" }]
     };
   }
 

@@ -4,16 +4,19 @@ export interface GraphNodeInput {
   readonly group?: string;
   readonly value?: number;
   readonly color?: string;
+  readonly x?: number | string;
+  readonly y?: number | string;
 }
 
 export interface GraphLinkInput {
   readonly source: string;
   readonly target: string;
   readonly weight?: number;
+  readonly value?: number;
   readonly label?: string;
 }
 
-export interface PositionedGraphNode extends GraphNodeInput {
+export interface PositionedGraphNode extends Omit<GraphNodeInput, "x" | "y"> {
   readonly x: number;
   readonly y: number;
   readonly radius: number;
@@ -1370,4 +1373,485 @@ export function computeStreamlineTrails(opts: {
 
   return { trails, maxSpeed: maxSpeed || 1 };
 }
+
+export interface ContourSegment {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
+export interface ContourIsolineLevel {
+  readonly level: number;
+  readonly normalizedLevel: number;
+  readonly segments: readonly ContourSegment[];
+}
+
+export interface ContourGridCell {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly value: number;
+  readonly normalizedValue: number;
+}
+
+export interface ContourIsolineResult {
+  readonly levels: readonly ContourIsolineLevel[];
+  readonly cells: readonly ContourGridCell[];
+  readonly minValue: number;
+  readonly maxValue: number;
+}
+
+/**
+ * Evaluates a 2D scalar field (either from explicit `(x, y, z)` samples via inverse-distance /
+ * Gaussian interpolation or from `(x, y)` point-cloud density via 2D Gaussian KDE) and extracts
+ * Marching-Squares contour isolines + smooth background grid cells in pixel space `[0..width] × [0..height]`.
+ */
+export function computeContourIsolines(opts: {
+  readonly points: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly z?: number;
+  }[];
+  readonly width: number;
+  readonly height: number;
+  readonly cols?: number;
+  readonly rows?: number;
+  readonly levelCount?: number;
+  readonly mode?: "density" | "scalar";
+}): ContourIsolineResult {
+  const w = Math.max(1, opts.width);
+  const h = Math.max(1, opts.height);
+  const cols = Math.max(8, Math.min(64, opts.cols ?? 28));
+  const rows = Math.max(8, Math.min(64, opts.rows ?? 22));
+  const levelCount = Math.max(2, Math.min(16, opts.levelCount ?? 6));
+  const pts = opts.points;
+
+  if (pts.length === 0) {
+    return { levels: [], cells: [], minValue: 0, maxValue: 1 };
+  }
+
+  const hasExplicitZ =
+    opts.mode === "scalar" ||
+    (opts.mode !== "density" && pts.some((p) => typeof p.z === "number" && Number.isFinite(p.z)));
+
+  const sigmaX = w * 0.14;
+  const sigmaY = h * 0.14;
+  const inv2Sx2 = 1 / (2 * sigmaX * sigmaX);
+  const inv2Sy2 = 1 / (2 * sigmaY * sigmaY);
+
+  // Sample grid nodes (rows + 1) x (cols + 1)
+  const nodeGrid: number[][] = [];
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+
+  for (let r = 0; r <= rows; r++) {
+    const py = (r / rows) * h;
+    const rowArr: number[] = [];
+    for (let c = 0; c <= cols; c++) {
+      const px = (c / cols) * w;
+      let val = 0;
+      if (hasExplicitZ) {
+        let wSum = 0;
+        let zSum = 0;
+        for (const p of pts) {
+          const dx = px - p.x;
+          const dy = py - p.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.25) {
+            wSum = 1;
+            zSum = p.z ?? 0;
+            break;
+          }
+          const wt = Math.exp(-(dx * dx * inv2Sx2 * 1.4 + dy * dy * inv2Sy2 * 1.4)) + 1 / (1 + d2 * 0.01);
+          wSum += wt;
+          zSum += wt * (p.z ?? 0);
+        }
+        val = wSum > 0 ? zSum / wSum : 0;
+      } else {
+        let density = 0;
+        for (const p of pts) {
+          const dx = px - p.x;
+          const dy = py - p.y;
+          density += Math.exp(-(dx * dx * inv2Sx2 + dy * dy * inv2Sy2));
+        }
+        val = density;
+      }
+      if (val < minVal) minVal = val;
+      if (val > maxVal) maxVal = val;
+      rowArr.push(val);
+    }
+    nodeGrid.push(rowArr);
+  }
+
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || maxVal <= minVal) {
+    minVal = 0;
+    maxVal = 1;
+  }
+  const span = maxVal - minVal || 1;
+
+  const cellW = w / cols;
+  const cellH = h / rows;
+  const cells: ContourGridCell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const v00 = nodeGrid[r]![c]!;
+      const v10 = nodeGrid[r]![c + 1]!;
+      const v11 = nodeGrid[r + 1]![c + 1]!;
+      const v01 = nodeGrid[r + 1]![c]!;
+      const avg = (v00 + v10 + v11 + v01) * 0.25;
+      cells.push({
+        x: c * cellW,
+        y: r * cellH,
+        width: cellW,
+        height: cellH,
+        value: avg,
+        normalizedValue: Math.max(0, Math.min(1, (avg - minVal) / span))
+      });
+    }
+  }
+
+  const interp = (a: number, b: number, threshold: number): number => {
+    const denom = b - a;
+    if (Math.abs(denom) < 1e-9) return 0.5;
+    return Math.max(0, Math.min(1, (threshold - a) / denom));
+  };
+
+  const levels: ContourIsolineLevel[] = [];
+  for (let li = 1; li <= levelCount; li++) {
+    const norm = li / (levelCount + 1);
+    const threshold = minVal + norm * span;
+    const segments: ContourSegment[] = [];
+
+    for (let r = 0; r < rows; r++) {
+      const y0 = r * cellH;
+      const y1 = (r + 1) * cellH;
+      for (let c = 0; c < cols; c++) {
+        const x0 = c * cellW;
+        const x1 = (c + 1) * cellW;
+
+        // Corner ordering: tl (bit 3), tr (bit 2), br (bit 1), bl (bit 0)
+        const tl = nodeGrid[r]![c]!;
+        const tr = nodeGrid[r]![c + 1]!;
+        const br = nodeGrid[r + 1]![c + 1]!;
+        const bl = nodeGrid[r + 1]![c]!;
+
+        const idx =
+          (tl >= threshold ? 8 : 0) |
+          (tr >= threshold ? 4 : 0) |
+          (br >= threshold ? 2 : 0) |
+          (bl >= threshold ? 1 : 0);
+
+        if (idx === 0 || idx === 15) continue;
+
+        const top: [number, number] = [x0 + interp(tl, tr, threshold) * cellW, y0];
+        const right: [number, number] = [x1, y0 + interp(tr, br, threshold) * cellH];
+        const bottom: [number, number] = [x0 + interp(bl, br, threshold) * cellW, y1];
+        const left: [number, number] = [x0, y0 + interp(tl, bl, threshold) * cellH];
+
+        const addSeg = (pA: [number, number], pB: [number, number]) => {
+          segments.push({ x1: pA[0], y1: pA[1], x2: pB[0], y2: pB[1] });
+        };
+
+        switch (idx) {
+          case 1:
+          case 14:
+            addSeg(left, bottom);
+            break;
+          case 2:
+          case 13:
+            addSeg(bottom, right);
+            break;
+          case 3:
+          case 12:
+            addSeg(left, right);
+            break;
+          case 4:
+          case 11:
+            addSeg(top, right);
+            break;
+          case 5: {
+            const center = (tl + tr + br + bl) * 0.25;
+            if (center >= threshold) {
+              addSeg(left, top);
+              addSeg(bottom, right);
+            } else {
+              addSeg(left, bottom);
+              addSeg(top, right);
+            }
+            break;
+          }
+          case 6:
+          case 9:
+            addSeg(top, bottom);
+            break;
+          case 7:
+          case 8:
+            addSeg(left, top);
+            break;
+          case 10: {
+            const center = (tl + tr + br + bl) * 0.25;
+            if (center >= threshold) {
+              addSeg(left, bottom);
+              addSeg(top, right);
+            } else {
+              addSeg(left, top);
+              addSeg(bottom, right);
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    levels.push({
+      level: threshold,
+      normalizedLevel: norm,
+      segments
+    });
+  }
+
+  return {
+    levels,
+    cells,
+    minValue: minVal,
+    maxValue: maxVal
+  };
+}
+
+export interface ForceGraph3DNode extends GraphNodeInput {
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly radius: number;
+  readonly degree: number;
+}
+
+export interface ForceGraph3DLink extends GraphLinkInput {
+  readonly sourceIndex: number;
+  readonly targetIndex: number;
+}
+
+/**
+ * Deterministic 3D force-directed graph layout in normalized `[0, 1]^3` coordinates.
+ * Seeds vertices on a golden-angle Fibonacci sphere so SSR and terminal Braille remain 100% deterministic.
+ */
+export function computeForceGraph3DLayout(
+  nodes: readonly GraphNodeInput[],
+  links: readonly GraphLinkInput[],
+  iterations = 75
+): {
+  readonly nodes: readonly ForceGraph3DNode[];
+  readonly links: readonly ForceGraph3DLink[];
+} {
+  if (nodes.length === 0) return { nodes: [], links: [] };
+
+  const degreeMap = new Map<string, number>();
+  for (const n of nodes) degreeMap.set(n.id, 0);
+  for (const l of links) {
+    degreeMap.set(l.source, (degreeMap.get(l.source) ?? 0) + 1);
+    degreeMap.set(l.target, (degreeMap.get(l.target) ?? 0) + 1);
+  }
+
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const count = nodes.length;
+
+  const state = nodes.map((n, i) => {
+    const ySphere = count === 1 ? 0 : 1 - ((i + 0.5) / count) * 2;
+    const rSphere = Math.sqrt(Math.max(0, 1 - ySphere * ySphere));
+    const theta = goldenAngle * i;
+    const deg = degreeMap.get(n.id) ?? 0;
+    const radius = Math.max(5, Math.min(18, 5.5 + Math.sqrt(Math.max(1, n.value ?? deg + 1)) * 2.2));
+    return {
+      ...n,
+      degree: deg,
+      radius,
+      x: 0.5 + Math.cos(theta) * rSphere * 0.34,
+      y: 0.5 + Math.sin(theta) * rSphere * 0.34,
+      z: 0.5 + ySphere * 0.34,
+      vx: 0,
+      vy: 0,
+      vz: 0
+    };
+  });
+
+  const idxMap = new Map<string, number>();
+  state.forEach((n, idx) => idxMap.set(n.id, idx));
+
+  const validLinks: ForceGraph3DLink[] = [];
+  for (const l of links) {
+    const si = idxMap.get(l.source);
+    const ti = idxMap.get(l.target);
+    if (si !== undefined && ti !== undefined && si !== ti) {
+      validLinks.push({ ...l, sourceIndex: si, targetIndex: ti });
+    }
+  }
+
+  const k = Math.cbrt(1 / Math.max(1, count)) * 0.42;
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const alpha = 1 - iter / iterations;
+
+    for (let i = 0; i < count; i++) {
+      const a = state[i]!;
+      for (let j = i + 1; j < count; j++) {
+        const b = state[j]!;
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        let dz = a.z - b.z;
+        let dist = Math.hypot(dx, dy, dz);
+        if (dist < 1e-4) {
+          dx = 0.01 * ((i % 3) - 1 || 1);
+          dy = 0.01 * ((j % 3) - 1 || 1);
+          dz = 0.01;
+          dist = Math.hypot(dx, dy, dz);
+        }
+        const rep = ((k * k) / dist) * 0.045;
+        const fx = (dx / dist) * rep * alpha;
+        const fy = (dy / dist) * rep * alpha;
+        const fz = (dz / dist) * rep * alpha;
+        a.vx += fx;
+        a.vy += fy;
+        a.vz += fz;
+        b.vx -= fx;
+        b.vy -= fy;
+        b.vz -= fz;
+      }
+    }
+
+    for (const lk of validLinks) {
+      const a = state[lk.sourceIndex]!;
+      const b = state[lk.targetIndex]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz) || 1e-4;
+      const att = ((dist - k * 0.85) / k) * 0.032 * alpha;
+      const fx = (dx / dist) * att;
+      const fy = (dy / dist) * att;
+      const fz = (dz / dist) * att;
+      a.vx += fx;
+      a.vy += fy;
+      a.vz += fz;
+      b.vx -= fx;
+      b.vy -= fy;
+      b.vz -= fz;
+    }
+
+    for (const n of state) {
+      n.vx += (0.5 - n.x) * 0.035 * alpha;
+      n.vy += (0.5 - n.y) * 0.035 * alpha;
+      n.vz += (0.5 - n.z) * 0.035 * alpha;
+      n.x = Math.max(0.06, Math.min(0.94, n.x + n.vx));
+      n.y = Math.max(0.06, Math.min(0.94, n.y + n.vy));
+      n.z = Math.max(0.06, Math.min(0.94, n.z + n.vz));
+      n.vx *= 0.6;
+      n.vy *= 0.6;
+      n.vz *= 0.6;
+    }
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const n of state) {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+    if (n.z < minZ) minZ = n.z;
+    if (n.z > maxZ) maxZ = n.z;
+  }
+
+  const normCoord = (v: number, lo: number, hi: number) =>
+    hi - lo < 1e-5 ? 0.5 : 0.12 + ((v - lo) / (hi - lo)) * 0.76;
+
+  return {
+    nodes: state.map((n) => ({
+      id: n.id,
+      ...(n.label !== undefined ? { label: n.label } : {}),
+      ...(n.group !== undefined ? { group: n.group } : {}),
+      ...(n.value !== undefined ? { value: n.value } : {}),
+      ...(n.color !== undefined ? { color: n.color } : {}),
+      nx: normCoord(n.x, minX, maxX),
+      ny: normCoord(n.y, minY, maxY),
+      nz: normCoord(n.z, minZ, maxZ),
+      radius: n.radius,
+      degree: n.degree
+    })),
+    links: validLinks
+  };
+}
+
+export interface Extruded3DFace {
+  readonly kind: "wall" | "roof";
+  readonly pointsAttr: string;
+  readonly depth: number;
+  readonly shadeFactor: number;
+}
+
+/**
+ * Projects a closed 2D footprint polygon (`ring` of `[nx, ny]` in `[0, 1]^2`) extruded from
+ * `baseZ` to `topZ` into painter-sortable 3D SVG faces (facade walls + top roof cap).
+ */
+export function projectExtrudedPolygon3D(
+  ring: readonly (readonly [number, number])[],
+  baseZ: number,
+  topZ: number,
+  projector: Projector3D
+): readonly Extruded3DFace[] {
+  if (ring.length < 3) return [];
+  // Strip duplicate closing vertex if present
+  const first = ring[0]!;
+  const last = ring[ring.length - 1]!;
+  const verts =
+    ring.length > 3 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 1e-6
+      ? ring.slice(0, -1)
+      : ring;
+  if (verts.length < 3) return [];
+
+  const botPts = verts.map(([nx, ny]) => projector.project(nx, ny, baseZ));
+  const topPts = verts.map(([nx, ny]) => projector.project(nx, ny, topZ));
+
+  const faces: Extruded3DFace[] = [];
+
+  if (Math.abs(topZ - baseZ) > 1e-4) {
+    for (let i = 0; i < verts.length; i++) {
+      const next = (i + 1) % verts.length;
+      const b0 = botPts[i]!;
+      const b1 = botPts[next]!;
+      const t1 = topPts[next]!;
+      const t0 = topPts[i]!;
+
+      const v0 = verts[i]!;
+      const v1 = verts[next]!;
+      const edgeAngle = Math.atan2(v1[1] - v0[1], v1[0] - v0[0]);
+      // Directional sun angle from top-left (-2.1 rad)
+      const light = 0.72 + 0.2 * Math.cos(edgeAngle + 2.1);
+
+      faces.push({
+        kind: "wall",
+        pointsAttr: [b0, b1, t1, t0].map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(" "),
+        depth: (b0.depth + b1.depth + t1.depth + t0.depth) * 0.25,
+        shadeFactor: light
+      });
+    }
+  }
+
+  const roofDepth =
+    topPts.reduce((acc, p) => acc + p.depth, 0) / Math.max(1, topPts.length) - 0.002;
+  faces.push({
+    kind: "roof",
+    pointsAttr: topPts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(" "),
+    depth: roofDepth,
+    shadeFactor: 1.06
+  });
+
+  return faces;
+}
+
 

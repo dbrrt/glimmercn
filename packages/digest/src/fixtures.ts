@@ -1331,6 +1331,432 @@ export const PREVIEW_FIXTURES: readonly PreviewFixture[] = [
     }
   },
   {
+    id: "lines-geo-airlines",
+    wave: "Wave 43",
+    category: "3D & Spatial",
+    title: "2D Geo Airline Trajectories",
+    summary: "ECharts lines series with curved great-arc trajectories, glowing halos, and destination beacons.",
+    spec: {
+      id: "lines-geo-airlines",
+      kind: "lines",
+      linesMode: "geo",
+      title: "Global Airline Backbone Routes",
+      data: [
+        { route: "SFO → TYO", fromLon: -122.4, fromLat: 37.7, toLon: 139.7, toLat: 35.7, value: 94, carrier: "Pacific" },
+        { route: "NYC → LON", fromLon: -74.0, fromLat: 40.7, toLon: -0.1, toLat: 51.5, value: 88, carrier: "Atlantic" },
+        { route: "LON → SIN", fromLon: -0.1, fromLat: 51.5, toLon: 103.8, toLat: 1.35, value: 76, carrier: "Eurasia" }
+      ],
+      x: { field: "route" },
+      series: [{ id: "value", mark: "lines", key: "value", categoryKey: "carrier", label: "Flights/day" }]
+    }
+  },
+  {
+    id: "profile-cpu-swimlanes",
+    wave: "Wave 43",
+    category: "Micro & Dense",
+    title: "CPU Execution Profile Swimlanes",
+    summary: "ECharts custom-profile horizontal thread swimlanes with multiple execution spans per lane.",
+    spec: {
+      id: "profile-cpu-swimlanes",
+      kind: "profile",
+      title: "Render Frame CPU Profile",
+      data: [
+        { category: "Main Thread", start: 0, end: 14, group: "JS", name: "Hydrate" },
+        { category: "Main Thread", start: 18, end: 36, group: "Layout", name: "Flexbox" },
+        { category: "Worker #1", start: 4, end: 28, group: "Compute", name: "MarchingSquares" },
+        { category: "GPU Queue", start: 22, end: 45, group: "Composite", name: "Rasterize" }
+      ],
+      x: { field: "category" },
+      series: [
+        {
+          id: "end",
+          mark: "profile",
+          key: "end",
+          lowKey: "start",
+          highKey: "end",
+          categoryKey: "group",
+          unit: "ms",
+          label: "Span"
+        }
+      ]
+    }
+  },
+  {
+    id: "errorbar-confidence",
+    wave: "Wave 43",
+    category: "Statistical & Financial",
+    title: "Benchmark Latency with 95% Confidence Whiskers",
+    summary: "ECharts custom-error-bar columns with upper/lower confidence interval whiskers and T-caps.",
+    spec: {
+      id: "errorbar-confidence",
+      kind: "errorBar",
+      errorPrimaryMark: "bar",
+      title: "p50 Latency & 95% CI by Engine",
+      data: [
+        { engine: "Glimmer", mean: 18, low: 14, high: 23 },
+        { engine: "Engine B", mean: 34, low: 27, high: 43 },
+        { engine: "Engine C", mean: 49, low: 39, high: 61 },
+        { engine: "Engine D", mean: 28, low: 22, high: 35 }
+      ],
+      x: { field: "engine" },
+      series: [{ id: "mean", mark: "errorBar", key: "mean", lowKey: "low", highKey: "high", label: "Latency (ms)" }]
+    }
+  },
+  {
+    id: "profit-variable-width",
+    wave: "Wave 43",
+    category: "Statistical & Financial",
+    title: "Variable-Width Segment Profit & Loss",
+    summary: "ECharts custom-profit baseline bars encoding revenue volume along width and signed margin along height.",
+    spec: {
+      id: "profit-variable-width",
+      kind: "profit",
+      title: "Product Line Operating Profit vs Volume",
+      data: [
+        { segment: "Enterprise Cloud", profit: 42, volume: 320 },
+        { segment: "Edge Runtime", profit: 24, volume: 180 },
+        { segment: "Legacy On-Prem", profit: -16, volume: 140 },
+        { segment: "AI Gateway", profit: 35, volume: 240 }
+      ],
+      x: { field: "segment" },
+      series: [{ id: "profit", mark: "profit", key: "profit", sizeKey: "volume", label: "Profit ($M)" }]
+    }
+  },
+  {
+    id: "contour-density-isolines",
+    wave: "Wave 44",
+    category: "Statistical & Financial",
+    title: "2D Marching-Squares Contour Isolines",
+    summary: "ECharts v6 contour series rendering filled KDE/scalar field isobands and Marching-Squares isolines.",
+    spec: {
+      id: "contour-density-isolines",
+      kind: "contour",
+      contourLevels: 5,
+      contourShowPoints: true,
+      title: "Bimodal Cluster Density Contours",
+      data: [
+        { x: 18, y: 24, z: 32 },
+        { x: 24, y: 28, z: 48 },
+        { x: 28, y: 22, z: 44 },
+        { x: 52, y: 55, z: 82 },
+        { x: 58, y: 62, z: 96 },
+        { x: 64, y: 58, z: 88 },
+        { x: 40, y: 42, z: 54 },
+        { x: 75, y: 30, z: 38 }
+      ],
+      x: { field: "x" },
+      zField: "z",
+      series: [{ id: "z", mark: "contour", key: "z", yField: "y", label: "Density" }]
+    }
+  },
+  {
+    id: "stage-sleep-timeline",
+    wave: "Wave 44",
+    category: "Micro & Dense",
+    title: "Multi-Tier Sleep Stage Capsule Timeline",
+    summary: "ECharts v6 stage series with horizontal rounded state capsules and S-curve transition connectors.",
+    spec: {
+      id: "stage-sleep-timeline",
+      kind: "stage",
+      title: "Overnight Sleep Architecture Stages",
+      data: [
+        { stage: "Awake", start: 0, end: 0.5 },
+        { stage: "Core", start: 0.5, end: 2.0 },
+        { stage: "Deep", start: 2.0, end: 3.4 },
+        { stage: "REM", start: 3.4, end: 4.5 },
+        { stage: "Core", start: 4.5, end: 6.2 },
+        { stage: "REM", start: 6.2, end: 7.4 }
+      ],
+      x: { field: "stage" },
+      series: [{ id: "end", mark: "stage", key: "end", lowKey: "start", highKey: "end", label: "Hours" }]
+    }
+  },
+  {
+    id: "segmented-donut-blocks",
+    wave: "Wave 44",
+    category: "Radial & Proportional",
+    title: "Segmented Pill-Block Donut",
+    summary: "ECharts v6 segmented-doughnut discrete radial pill blocks for progress and quota tracking.",
+    spec: {
+      id: "segmented-donut-blocks",
+      kind: "segmentedDonut",
+      segmentCount: 24,
+      max: 100,
+      centerLabel: "Quota Used",
+      title: "GPU Cluster Quota",
+      data: [{ name: "Quota Used", value: 78 }],
+      x: { field: "name" },
+      series: [{ id: "value", mark: "segmentedDonut", key: "value", categoryKey: "name", label: "Quota %" }]
+    }
+  },
+  {
+    id: "liquid-fill-reservoir",
+    wave: "Wave 44",
+    category: "Radial & Proportional",
+    title: "Sinusoidal Wave Liquid Fill Gauge",
+    summary: "ECharts liquidFill dual-wave gauge with contrast-inverted clipped percentage readout.",
+    spec: {
+      id: "liquid-fill-reservoir",
+      kind: "liquidFill",
+      liquidShape: "circle",
+      max: 1,
+      title: "Reservoir Storage Capacity",
+      data: [{ label: "Capacity", value: 0.68 }],
+      series: [{ id: "value", mark: "liquidFill", key: "value", label: "Fill Ratio" }]
+    }
+  },
+  {
+    id: "calendar-pie-activity",
+    wave: "Wave 45",
+    category: "Micro & Dense",
+    title: "Calendar Matrix with Embedded Daily Pies",
+    summary: "ECharts calendar-pie matrix embedding multi-slice proportional pie charts inside each calendar day cell.",
+    spec: {
+      id: "calendar-pie-activity",
+      kind: "calendarPie",
+      title: "Daily Engineering Allocation (2 Weeks)",
+      data: Array.from({ length: 14 }, (_, idx) => ({
+        date: `2026-03-${String(idx + 1).padStart(2, "0")}`,
+        Coding: 4 + (idx % 3),
+        Reviews: 1.5 + ((idx + 1) % 2),
+        Design: 1 + (idx % 2)
+      })),
+      x: { field: "date" },
+      series: [
+        { id: "Coding", mark: "calendarPie", key: "Coding", label: "Coding" },
+        { id: "Reviews", mark: "calendarPie", key: "Reviews", label: "Reviews" },
+        { id: "Design", mark: "calendarPie", key: "Design", label: "Design" }
+      ]
+    }
+  },
+  {
+    id: "cartesian-graph-dag",
+    wave: "Wave 45",
+    category: "Hierarchical & Flow",
+    title: "Cartesian Grid Directed Graph",
+    summary: "ECharts graph-cartesian-layout positioning directed DAG vertices on an X/Y coordinate grid.",
+    spec: {
+      id: "cartesian-graph-dag",
+      kind: "cartesianGraph",
+      title: "Data Pipeline Execution DAG",
+      data: [],
+      graph: {
+        nodes: [
+          { id: "ingest", label: "Ingest", x: 0, y: 2, group: "Source", value: 30 },
+          { id: "clean", label: "Cleanse", x: 1, y: 3, group: "Transform", value: 24 },
+          { id: "enrich", label: "Enrich", x: 1, y: 1, group: "Transform", value: 22 },
+          { id: "join", label: "Join", x: 2, y: 2, group: "Transform", value: 28 },
+          { id: "serve", label: "Serve API", x: 3, y: 2, group: "Sink", value: 35 }
+        ],
+        links: [
+          { source: "ingest", target: "clean", value: 15 },
+          { source: "ingest", target: "enrich", value: 15 },
+          { source: "clean", target: "join", value: 14 },
+          { source: "enrich", target: "join", value: 14 },
+          { source: "join", target: "serve", value: 28 }
+        ]
+      },
+      series: [{ id: "degree", mark: "cartesianGraph", key: "value", label: "Throughput" }]
+    }
+  },
+  {
+    id: "orthogonal-tree-architecture",
+    wave: "Wave 45",
+    category: "Hierarchical & Flow",
+    title: "Orthogonal Elbow-Connector Tree",
+    summary: "ECharts tree-polyline orthogonal right-angle hierarchy diagram with branch/leaf indicators.",
+    spec: {
+      id: "orthogonal-tree-architecture",
+      kind: "orthogonalTree",
+      layout: "horizontal",
+      title: "Glimmer Package Architecture",
+      data: [],
+      hierarchyRoot: {
+        name: "glimmercn",
+        children: [
+          {
+            name: "primitives",
+            children: [
+              { name: "scale", value: 12 },
+              { name: "layout", value: 24 }
+            ]
+          },
+          {
+            name: "digest",
+            children: [
+              { name: "validator", value: 16 },
+              { name: "schema", value: 10 }
+            ]
+          },
+          {
+            name: "react",
+            children: [
+              { name: "cartesian", value: 20 },
+              { name: "echarts", value: 39 }
+            ]
+          }
+        ]
+      },
+      series: [{ id: "value", mark: "orthogonalTree", key: "value", label: "Modules" }]
+    }
+  },
+  {
+    id: "speedometer-gauge-telemetry",
+    wave: "Wave 45",
+    category: "Radial & Proportional",
+    title: "240° Automotive Speedometer Gauge",
+    summary: "ECharts gauge-speed 240° multi-zone bezel with major/minor radial ticks, tapered needle, and digital readout.",
+    spec: {
+      id: "speedometer-gauge-telemetry",
+      kind: "speedometerGauge",
+      min: 0,
+      max: 240,
+      title: "Inference Throughput Dial",
+      data: [{ label: "Throughput", value: 176 }],
+      series: [{ id: "value", mark: "speedometerGauge", key: "value", unit: "req/s", label: "Throughput" }]
+    }
+  },
+  {
+    id: "grade-gauge-rating",
+    wave: "Wave 45",
+    category: "Radial & Proportional",
+    title: "Multi-Band Credit & Reliability Grade Gauge",
+    summary: "ECharts gauge-grade 180° segmented D/C/B/A rating bands with needle pointer and active grade badge.",
+    spec: {
+      id: "grade-gauge-rating",
+      kind: "gradeGauge",
+      min: 0,
+      max: 100,
+      gradeBands: [
+        { max: 40, label: "D" },
+        { max: 65, label: "C" },
+        { max: 85, label: "B" },
+        { max: 100, label: "A" }
+      ],
+      title: "Security Posture Rating",
+      data: [{ label: "Posture", value: 91 }],
+      series: [{ id: "value", mark: "gradeGauge", key: "value", label: "Score" }]
+    }
+  },
+  {
+    id: "map3d-extruded-regions",
+    wave: "Wave 46",
+    category: "3D & Spatial",
+    title: "3D Extruded Prism Choropleth Map",
+    summary: "ECharts-GL map3D extruded regional prisms encoding metric intensity via 3D elevation and color.",
+    spec: {
+      id: "map3d-extruded-regions",
+      kind: "map3d",
+      yawDeg: -28,
+      pitchDeg: 34,
+      title: "Regional Cloud Capacity (3D Map)",
+      data: [
+        { code: "NA", value: 420 },
+        { code: "EU", value: 350 },
+        { code: "AS", value: 490 },
+        { code: "SA", value: 165 },
+        { code: "AF", value: 130 },
+        { code: "OC", value: 190 }
+      ],
+      x: { field: "code" },
+      series: [{ id: "value", mark: "map3d", key: "value", label: "Capacity (MW)" }]
+    }
+  },
+  {
+    id: "polygons3d-urban-blocks",
+    wave: "Wave 46",
+    category: "3D & Spatial",
+    title: "3D Extruded Urban Footprint Prisms",
+    summary: "ECharts-GL polygons3D arbitrary 2D footprint polygons extruded to 3D building prisms with directional wall shading.",
+    spec: {
+      id: "polygons3d-urban-blocks",
+      kind: "polygons3d",
+      zField: "height",
+      yawDeg: -36,
+      pitchDeg: 30,
+      title: "Campus Energy Footprint Blocks",
+      polygons3d: [
+        {
+          id: "tower-a",
+          label: "Tower A",
+          vertices: [
+            [10, 12],
+            [34, 12],
+            [34, 36],
+            [10, 36]
+          ],
+          height: 145,
+          category: "Commercial"
+        },
+        {
+          id: "hub-b",
+          label: "Data Hub B",
+          vertices: [
+            [46, 16],
+            [78, 14],
+            [82, 42],
+            [48, 40]
+          ],
+          height: 92,
+          category: "Compute"
+        },
+        {
+          id: "spire-c",
+          label: "Spire C",
+          vertices: [
+            [24, 52],
+            [56, 52],
+            [52, 84],
+            [20, 80]
+          ],
+          height: 185,
+          category: "Mixed-Use"
+        }
+      ],
+      data: [
+        { label: "Tower A", height: 145 },
+        { label: "Data Hub B", height: 92 },
+        { label: "Spire C", height: 185 }
+      ],
+      x: { field: "label" },
+      series: [{ id: "height", mark: "polygons3d", key: "height", label: "Height (m)" }]
+    }
+  },
+  {
+    id: "graph3d-cluster-topology",
+    wave: "Wave 46",
+    category: "3D & Spatial",
+    title: "3D Force-Directed Service Mesh Topology",
+    summary: "ECharts-GL graphGL 3D force-directed network with Fibonacci-seeded 3D layout and depth-sorted spheres.",
+    spec: {
+      id: "graph3d-cluster-topology",
+      kind: "graph3d",
+      yawDeg: -34,
+      pitchDeg: 25,
+      title: "3D Microservice Mesh Topology",
+      data: [],
+      graph: {
+        nodes: [
+          { id: "gw", label: "API Gateway", group: "Edge", value: 40 },
+          { id: "auth", label: "Auth Service", group: "Core", value: 28 },
+          { id: "router", label: "Model Router", group: "Core", value: 34 },
+          { id: "gpu-a", label: "GPU Worker A", group: "Compute", value: 24 },
+          { id: "gpu-b", label: "GPU Worker B", group: "Compute", value: 24 },
+          { id: "kv", label: "KV Cache", group: "Storage", value: 30 }
+        ],
+        links: [
+          { source: "gw", target: "auth", value: 20 },
+          { source: "gw", target: "router", value: 35 },
+          { source: "router", target: "gpu-a", value: 18 },
+          { source: "router", target: "gpu-b", value: 17 },
+          { source: "gpu-a", target: "kv", value: 15 },
+          { source: "gpu-b", target: "kv", value: 15 }
+        ]
+      },
+      series: [{ id: "value", mark: "graph3d", key: "value", label: "QPS" }]
+    }
+  },
+  {
     id: "diagnostic-self-healing",
     wave: "Wave 37",
     category: "AI Diagnostics",

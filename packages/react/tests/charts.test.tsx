@@ -98,7 +98,47 @@ import {
   HlcChart,
   MapShapeChart,
   MapLineChart,
-  MapMarkerChart
+  MapMarkerChart,
+  BumpChart,
+  PolarLineChart,
+  BarRaceChart,
+  HalfDonutChart,
+  NestedPieChart,
+  EffectScatterChart,
+  ScatterRegressionChart,
+  SingleAxisScatterChart,
+  ScatterMatrixChart,
+  HexbinChart,
+  PolarHeatmapChart,
+  CircularGraphChart,
+  RadialTreeChart,
+  RingGaugeChart,
+  PictorialBarChart,
+  ThemeRiverChart,
+  MatrixChart,
+  CyclePlotChart,
+  Scatter3DChart,
+  Line3DChart,
+  Surface3DChart,
+  Bar3DGridChart,
+  Globe3DChart,
+  FlowFieldChart,
+  LinesChart,
+  ProfileChart,
+  ErrorBarChart,
+  ProfitChart,
+  ContourChart,
+  StageChart,
+  SegmentedDonutChart,
+  LiquidFillChart,
+  CalendarPieChart,
+  CartesianGraphChart,
+  OrthogonalTreeChart,
+  SpeedometerGaugeChart,
+  GradeGaugeChart,
+  Map3DChart,
+  Polygons3DChart,
+  Graph3DChart
 } from "@glimmercn/react";
 import { getPreviewFixture, type ChartDigest } from "@glimmercn/digest";
 
@@ -724,6 +764,8 @@ describe("@glimmercn/react", () => {
     expect(clusterEl.getAttribute("data-glimmer-cluster-count")).toBe("2");
     expect(clusterView.container.querySelectorAll("[data-glimmer-role='map-legend-step']").length).toBe(4);
     expect(clusterView.container.querySelector("[data-glimmer-legend-scale='stepped']")).not.toBeNull();
+    expect(clusterView.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+    expect(clusterView.container.querySelector("[data-glimmer-role='diagnostic-banner']")).toBeNull();
 
     fireEvent.click(clusterEl);
     expect(clusterView.container.textContent).toContain("165%");
@@ -751,6 +793,8 @@ describe("@glimmercn/react", () => {
     expect(heatView.container.querySelector("[data-glimmer-role='geoheatmap-grid']")).not.toBeNull();
     expect(heatView.container.querySelectorAll("[data-glimmer-role='geoheatmap-cell']").length).toBeGreaterThan(0);
     expect(heatView.container.querySelector("[data-glimmer-legend-scale='log']")).not.toBeNull();
+    expect(heatView.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+    expect(heatView.container.querySelector("[data-glimmer-role='diagnostic-banner']")).toBeNull();
     cleanup();
 
     // SpiderMap (hub-to-spoke + overlapping marker spiderfying)
@@ -768,6 +812,32 @@ describe("@glimmercn/react", () => {
     expect(spiderView.container.querySelector("[data-glimmer-role='map-spider']")).not.toBeNull();
     expect(spiderView.container.querySelectorAll("[data-glimmer-role='map-spoke']").length).toBeGreaterThan(0);
     expect(spiderView.container.querySelectorAll("[data-glimmer-role='map-hub']").length).toBeGreaterThan(0);
+    expect(spiderView.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+    expect(spiderView.container.querySelector("[data-glimmer-role='diagnostic-banner']")).toBeNull();
+    cleanup();
+
+    // Coordinate-only points without string label field
+    const coordOnlyView = render(
+      <MapChart
+        title="Coordinate-Only Heatmap"
+        mode="interpolatedHeatmap"
+        data={[
+          { lon: -74.0, lat: 40.7, value: 12 },
+          { lon: 2.35, lat: 48.85, value: 120 }
+        ]}
+      />
+    );
+    expect(coordOnlyView.container.querySelector("[data-glimmer-chart]")?.getAttribute("data-glimmer-status")).toBe("ready");
+    expect(coordOnlyView.container.querySelector("[data-glimmer-role='diagnostic-banner']")).toBeNull();
+    const heatSpec = extractChartSpec(
+      <MapChart
+        title="IDW Geo Heatmap"
+        mode="interpolatedHeatmap"
+        colorAxisScale="log"
+        data={[{ lon: -74.0, lat: 40.7, name: "New York", value: 12 }]}
+      />
+    );
+    expect(heatSpec?.x?.field).toBe("name");
   });
 
   it("renders GanttChart with TreeGrid collapse, milestones, dependencies, and today marker", () => {
@@ -1844,5 +1914,683 @@ describe("@glimmercn/react", () => {
     expect(extractChartSpec(<MapShapeChart data={mapData} />)?.series[0]?.mark).toBe("choropleth");
     expect(extractChartSpec(<MapLineChart data={mapData} />)?.series[0]?.mark).toBe("mapline");
     expect(extractChartSpec(<MapMarkerChart data={mapData} />)?.series[0]?.mark).toBe("mappoint");
+  });
+
+  it("renders all 40 ECharts 2D, Custom, v6, Extension, and ECharts-GL 3D components with JSX <-> ChartSpec roundtrip", () => {
+    const cases: readonly {
+      expectedKind: string;
+      element: React.ReactElement;
+    }[] = [
+      {
+        expectedKind: "bump",
+        element: (
+          <BumpChart
+            title="Rankings"
+            data={[
+              { year: "2024", A: 2, B: 1 },
+              { year: "2025", A: 1, B: 2 }
+            ]}
+            xField="year"
+            width={520}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "polarLine",
+        element: (
+          <PolarLineChart
+            title="Rose Curve"
+            data={[
+              { angle: 0, radius: 10 },
+              { angle: 90, radius: 24 },
+              { angle: 180, radius: 16 }
+            ]}
+            angleField="angle"
+            radiusField="radius"
+            width={420}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "barRace",
+        element: (
+          <BarRaceChart
+            title="Race"
+            data={[
+              { year: "2024", name: "Alpha", value: 80 },
+              { year: "2024", name: "Beta", value: 65 }
+            ]}
+            frameField="year"
+            categoryField="name"
+            valueField="value"
+            width={520}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "halfDonut",
+        element: (
+          <HalfDonutChart
+            title="Half Share"
+            data={[
+              { name: "Direct", value: 60 },
+              { name: "Search", value: 40 }
+            ]}
+            width={420}
+            height={260}
+          />
+        )
+      },
+      {
+        expectedKind: "nestedPie",
+        element: (
+          <NestedPieChart
+            title="Nested"
+            data={[
+              { group: "Cloud", name: "Compute", value: 70 },
+              { group: "Cloud", name: "Storage", value: 30 },
+              { group: "Edge", name: "CDN", value: 45 }
+            ]}
+            groupField="group"
+            categoryField="name"
+            valueField="value"
+            width={460}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "effectScatter",
+        element: (
+          <EffectScatterChart
+            title="Alerts"
+            data={[
+              { x: 10, y: 40, size: 15 },
+              { x: 35, y: 75, size: 28 }
+            ]}
+            width={480}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "scatterRegression",
+        element: (
+          <ScatterRegressionChart
+            title="Polynomial Fit"
+            model="polynomial"
+            degree={2}
+            data={[
+              { x: 1, y: 2 },
+              { x: 2, y: 5 },
+              { x: 3, y: 10 },
+              { x: 4, y: 17 }
+            ]}
+            width={500}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "singleAxisScatter",
+        element: (
+          <SingleAxisScatterChart
+            title="Hourly Commits"
+            data={[
+              { hour: "09:00", commits: 12 },
+              { hour: "12:00", commits: 28 },
+              { hour: "16:00", commits: 19 }
+            ]}
+            xField="hour"
+            valueField="commits"
+            width={520}
+            height={200}
+          />
+        )
+      },
+      {
+        expectedKind: "scatterMatrix",
+        element: (
+          <ScatterMatrixChart
+            title="SPLOM"
+            dimensions={["cpu", "mem"]}
+            data={[
+              { cpu: 20, mem: 35 },
+              { cpu: 55, mem: 68 },
+              { cpu: 82, mem: 90 }
+            ]}
+            width={480}
+            height={420}
+          />
+        )
+      },
+      {
+        expectedKind: "hexbin",
+        element: (
+          <HexbinChart
+            title="Spatial Density"
+            data={[
+              { x: 10, y: 15 },
+              { x: 12, y: 16 },
+              { x: 45, y: 50 }
+            ]}
+            hexRadius={18}
+            width={480}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "polarHeatmap",
+        element: (
+          <PolarHeatmapChart
+            title="Polar Punchcard"
+            data={[
+              { angle: "N", radius: "Inner", value: 12 },
+              { angle: "E", radius: "Outer", value: 28 }
+            ]}
+            width={440}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "circularGraph",
+        element: (
+          <CircularGraphChart
+            title="Circular Mesh"
+            nodes={[
+              { id: "a", label: "Node A", group: "G1", value: 20 },
+              { id: "b", label: "Node B", group: "G2", value: 15 },
+              { id: "c", label: "Node C", group: "G1", value: 25 }
+            ]}
+            links={[
+              { source: "a", target: "b", value: 10 },
+              { source: "b", target: "c", value: 14 }
+            ]}
+            width={460}
+            height={360}
+          />
+        )
+      },
+      {
+        expectedKind: "radialTree",
+        element: (
+          <RadialTreeChart
+            title="Radial Hierarchy"
+            root={{
+              name: "Core",
+              children: [
+                { name: "Branch A", children: [{ name: "Leaf 1", value: 10 }] },
+                { name: "Branch B", value: 15 }
+              ]
+            }}
+            width={480}
+            height={380}
+          />
+        )
+      },
+      {
+        expectedKind: "ringGauge",
+        element: (
+          <RingGaugeChart
+            title="Activity Rings"
+            data={[
+              { name: "Move", value: 88 },
+              { name: "Exercise", value: 72 }
+            ]}
+            width={420}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "pictorialBar",
+        element: (
+          <PictorialBarChart
+            title="Pictorial Peaks"
+            variant="hill"
+            data={[
+              { name: "Peak A", value: 120 },
+              { name: "Peak B", value: 95 }
+            ]}
+            width={480}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "themeRiver",
+        element: (
+          <ThemeRiverChart
+            title="Topic River"
+            data={[
+              { date: "Q1", AI: 40, Cloud: 55 },
+              { date: "Q2", AI: 72, Cloud: 60 },
+              { date: "Q3", AI: 95, Cloud: 64 }
+            ]}
+            xField="date"
+            width={540}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "matrix",
+        element: (
+          <MatrixChart
+            title="Correlation Matrix"
+            cellMark="bubble"
+            data={[
+              { row: "X", col: "X", value: 1 },
+              { row: "X", col: "Y", value: 0.7 },
+              { row: "Y", col: "X", value: 0.7 },
+              { row: "Y", col: "Y", value: 1 }
+            ]}
+            width={440}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "cyclePlot",
+        element: (
+          <CyclePlotChart
+            title="Seasonal Cycle"
+            data={[
+              { month: "Jan", year: "2024", value: 40 },
+              { month: "Jan", year: "2025", value: 52 },
+              { month: "Feb", year: "2024", value: 45 },
+              { month: "Feb", year: "2025", value: 58 }
+            ]}
+            width={520}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "scatter3d",
+        element: (
+          <Scatter3DChart
+            title="3D Cloud"
+            data={[
+              { x: 1, y: 2, z: 5 },
+              { x: 4, y: 6, z: 9 }
+            ]}
+            width={480}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "line3d",
+        element: (
+          <Line3DChart
+            title="3D Spiral"
+            data={[
+              { x: 0, y: 1, z: 0 },
+              { x: 1, y: 0, z: 1 },
+              { x: 0, y: -1, z: 2 }
+            ]}
+            width={480}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "surface3d",
+        element: (
+          <Surface3DChart
+            title="3D Surface"
+            data={[
+              { x: 0, y: 0, z: 1 },
+              { x: 1, y: 0, z: 2 },
+              { x: 0, y: 1, z: 2 },
+              { x: 1, y: 1, z: 4 }
+            ]}
+            width={480}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "bar3dGrid",
+        element: (
+          <Bar3DGridChart
+            title="3D Bars"
+            data={[
+              { x: "Mon", y: "AM", z: 15 },
+              { x: "Tue", y: "PM", z: 28 }
+            ]}
+            width={480}
+            height={340}
+          />
+        )
+      },
+      {
+        expectedKind: "globe3d",
+        element: (
+          <Globe3DChart
+            title="3D Globe"
+            data={[
+              { city: "NYC", lon: -74, lat: 40.7, traffic: 90 },
+              { city: "LON", lon: -0.1, lat: 51.5, traffic: 85 }
+            ]}
+            flights={[{ from: [-74, 40.7], to: [-0.1, 51.5], value: 90 }]}
+            width={480}
+            height={360}
+          />
+        )
+      },
+      {
+        expectedKind: "flowGL",
+        element: (
+          <FlowFieldChart
+            title="Flow GL"
+            data={[
+              { x: 0, y: 0, vx: 1, vy: 0.4 },
+              { x: 1, y: 1, vx: -0.4, vy: 1 }
+            ]}
+            width={500}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "lines",
+        element: (
+          <LinesChart
+            title="Geo Flight Lines"
+            mode="geo"
+            data={[
+              { route: "NYC-LON", fromLon: -74, fromLat: 40.7, toLon: -0.1, toLat: 51.5, value: 88 },
+              { route: "LON-TYO", fromLon: -0.1, fromLat: 51.5, toLon: 139.7, toLat: 35.7, value: 76 }
+            ]}
+            width={540}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "profile",
+        element: (
+          <ProfileChart
+            title="CPU Profile"
+            data={[
+              { category: "Main", start: 0, end: 12, group: "JS" },
+              { category: "Worker", start: 6, end: 24, group: "WASM" }
+            ]}
+            unit="ms"
+            width={540}
+            height={260}
+          />
+        )
+      },
+      {
+        expectedKind: "errorBar",
+        element: (
+          <ErrorBarChart
+            title="Confidence Whiskers"
+            primaryMark="bar"
+            data={[
+              { category: "A", value: 24, low: 19, high: 29 },
+              { category: "B", value: 38, low: 31, high: 45 }
+            ]}
+            width={480}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "profit",
+        element: (
+          <ProfitChart
+            title="Profit Profile"
+            data={[
+              { name: "Cloud", profit: 45, volume: 220 },
+              { name: "Legacy", profit: -14, volume: 110 }
+            ]}
+            width={500}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "contour",
+        element: (
+          <ContourChart
+            title="Marching Squares Contour"
+            levels={5}
+            showPoints
+            data={[
+              { x: 10, y: 15, z: 25 },
+              { x: 30, y: 40, z: 80 },
+              { x: 55, y: 25, z: 45 },
+              { x: 70, y: 65, z: 95 }
+            ]}
+            zField="z"
+            width={500}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "stage",
+        element: (
+          <StageChart
+            title="Sleep Stages"
+            data={[
+              { stage: "Awake", start: 0, end: 1 },
+              { stage: "Core", start: 1, end: 3 },
+              { stage: "REM", start: 3, end: 4.5 }
+            ]}
+            width={540}
+            height={260}
+          />
+        )
+      },
+      {
+        expectedKind: "segmentedDonut",
+        element: (
+          <SegmentedDonutChart
+            title="Quota"
+            value={75}
+            max={100}
+            segmentCount={20}
+            centerLabel="Quota"
+            width={380}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "liquidFill",
+        element: (
+          <LiquidFillChart
+            title="Reservoir"
+            value={0.68}
+            shape="circle"
+            width={360}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "calendarPie",
+        element: (
+          <CalendarPieChart
+            title="Daily Split"
+            data={[
+              { date: "2026-03-01", Code: 5, Review: 2 },
+              { date: "2026-03-02", Code: 4, Review: 3 }
+            ]}
+            width={520}
+            height={260}
+          />
+        )
+      },
+      {
+        expectedKind: "cartesianGraph",
+        element: (
+          <CartesianGraphChart
+            title="Pipeline DAG"
+            nodes={[
+              { id: "n1", label: "Source", x: 0, y: 1, value: 20 },
+              { id: "n2", label: "Sink", x: 2, y: 2, value: 30 }
+            ]}
+            links={[{ source: "n1", target: "n2", value: 15 }]}
+            width={500}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "orthogonalTree",
+        element: (
+          <OrthogonalTreeChart
+            title="Org Modules"
+            orientation="horizontal"
+            root={{
+              name: "Root",
+              children: [
+                { name: "Child 1", value: 10 },
+                { name: "Child 2", children: [{ name: "Grandchild", value: 8 }] }
+              ]
+            }}
+            width={520}
+            height={300}
+          />
+        )
+      },
+      {
+        expectedKind: "speedometerGauge",
+        element: (
+          <SpeedometerGaugeChart
+            title="Speed"
+            value={164}
+            min={0}
+            max={240}
+            unit="km/h"
+            width={400}
+            height={320}
+          />
+        )
+      },
+      {
+        expectedKind: "gradeGauge",
+        element: (
+          <GradeGaugeChart
+            title="Grade"
+            value={88}
+            min={0}
+            max={100}
+            width={420}
+            height={280}
+          />
+        )
+      },
+      {
+        expectedKind: "map3d",
+        element: (
+          <Map3DChart
+            title="3D Regions"
+            data={[
+              { code: "NA", value: 300 },
+              { code: "EU", value: 240 }
+            ]}
+            width={540}
+            height={360}
+          />
+        )
+      },
+      {
+        expectedKind: "polygons3d",
+        element: (
+          <Polygons3DChart
+            title="3D Buildings"
+            polygons={[
+              {
+                id: "b1",
+                label: "Block 1",
+                vertices: [
+                  [0, 0],
+                  [20, 0],
+                  [20, 20],
+                  [0, 20]
+                ],
+                height: 120
+              },
+              {
+                id: "b2",
+                label: "Block 2",
+                vertices: [
+                  [30, 10],
+                  [55, 10],
+                  [55, 35],
+                  [30, 35]
+                ],
+                height: 85
+              }
+            ]}
+            data={[
+              { label: "Block 1", height: 120 },
+              { label: "Block 2", height: 85 }
+            ]}
+            width={520}
+            height={360}
+          />
+        )
+      },
+      {
+        expectedKind: "graph3d",
+        element: (
+          <Graph3DChart
+            title="3D Network"
+            nodes={[
+              { id: "g1", label: "Gateway", group: "Edge", value: 30 },
+              { id: "g2", label: "Worker", group: "Compute", value: 22 },
+              { id: "g3", label: "Store", group: "Storage", value: 26 }
+            ]}
+            links={[
+              { source: "g1", target: "g2", value: 18 },
+              { source: "g2", target: "g3", value: 14 }
+            ]}
+            width={500}
+            height={360}
+          />
+        )
+      }
+    ];
+
+    expect(cases.length).toBe(40);
+
+    for (const c of cases) {
+      const directView = render(c.element);
+      const rootEl = directView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`);
+      expect(rootEl, `${c.expectedKind} direct root`).not.toBeNull();
+      expect(
+        directView.container.querySelectorAll("[data-glimmer-role='datum']").length,
+        `${c.expectedKind} datum count`
+      ).toBeGreaterThan(0);
+
+      const digest = extractDigestFromElement(rootEl!) as ChartDigest;
+      expect(digest.kind, `${c.expectedKind} digest kind`).toBe(c.expectedKind);
+      expect(digest.status, `${c.expectedKind} digest status`).toBe("ready");
+      cleanup();
+
+      const spec = extractChartSpec(c.element);
+      expect(spec, `${c.expectedKind} extracted spec`).not.toBeNull();
+      expect(spec?.kind).toBe(c.expectedKind);
+
+      const specView = render(<Chart spec={spec!} width={500} height={320} />);
+      expect(
+        specView.container.querySelector(`[data-glimmer-kind='${c.expectedKind}']`),
+        `${c.expectedKind} via <Chart spec>`
+      ).not.toBeNull();
+      cleanup();
+    }
   });
 });

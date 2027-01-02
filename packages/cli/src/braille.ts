@@ -1,16 +1,23 @@
 import {
   WORLD_REGIONS_GEOJSON,
   chordLayout,
+  computeContourIsolines,
+  computeForceGraph3DLayout,
   computeForceGraphLayout,
+  computeHexbinLayout,
   computeOrgChartLayout,
   computePackedBubblesLayout,
+  computeRegressionCurve,
   computeStreamgraphStacks,
+  computeStreamlineTrails,
   computeVennLayout,
   computeWordCloudLayout,
+  create3DProjector,
   createGeoProjection,
   flattenGanttTasks,
   formatValue,
   geoCentroid,
+  globeGreatCircleArc,
   groupGanttTasksByResource,
   groupOhlcBars,
   hierarchy,
@@ -20,6 +27,7 @@ import {
   packLayout,
   partitionLayout,
   pieLayout,
+  projectGlobePoint,
   sankeyLayout,
   stackLayout,
   treeLayout,
@@ -1679,6 +1687,1771 @@ export function renderBrailleChart<T = Record<string, unknown>>(
       ...plotLines,
       `    └${"─".repeat(cols)}┘`,
       `    ${indNote}${hasVol ? " + Volume" : ""}${grpNote}`
+    ].join("\n");
+  }
+
+  // ECharts Hierarchy: Radial Tree & Orthogonal Tree
+  if ((spec.kind === "radialTree" || spec.kind === "orthogonalTree") && spec.hierarchyRoot) {
+    const root = hierarchy(spec.hierarchyRoot);
+    if (spec.kind === "radialTree") {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rOuter = Math.min(w, h) * 0.44;
+      const tRoot = treeLayout(root, { width: Math.PI * 2, height: rOuter, orientation: "vertical" });
+      for (const link of tRoot.links()) {
+        const a0 = link.source.x - Math.PI / 2;
+        const r0 = link.source.y;
+        const a1 = link.target.x - Math.PI / 2;
+        const r1 = link.target.y;
+        const rMid = (r0 + r1) * 0.5;
+        const x0 = cx + Math.cos(a0) * r0;
+        const y0 = cy + Math.sin(a0) * r0;
+        const xm = cx + Math.cos(a1) * rMid;
+        const ym = cy + Math.sin(a1) * rMid;
+        const x1 = cx + Math.cos(a1) * r1;
+        const y1 = cy + Math.sin(a1) * r1;
+        canvas.drawLine(x0, y0, xm, ym);
+        canvas.drawLine(xm, ym, x1, y1);
+      }
+      for (const nd of tRoot.descendants()) {
+        const ang = nd.x - Math.PI / 2;
+        canvas.strokeCircle(cx + Math.cos(ang) * nd.y, cy + Math.sin(ang) * nd.y, 1.4);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Root: ${root.data.name} · Nodes: ${tRoot.descendants().length} · Leaves: ${root.leaves().length}`
+      ].join("\n");
+    }
+
+    const isVert = spec.layout === "vertical";
+    const tRoot = treeLayout(root, {
+      width: Math.max(8, w - 8),
+      height: Math.max(8, h - 8),
+      orientation: isVert ? "vertical" : "horizontal"
+    });
+    for (const link of tRoot.links()) {
+      const sx = 4 + link.source.x;
+      const sy = 4 + link.source.y;
+      const tx = 4 + link.target.x;
+      const ty = 4 + link.target.y;
+      if (isVert) {
+        const my = (sy + ty) * 0.5;
+        canvas.drawLine(sx, sy, sx, my);
+        canvas.drawLine(sx, my, tx, my);
+        canvas.drawLine(tx, my, tx, ty);
+      } else {
+        const mx = (sx + tx) * 0.5;
+        canvas.drawLine(sx, sy, mx, sy);
+        canvas.drawLine(mx, sy, mx, ty);
+        canvas.drawLine(mx, ty, tx, ty);
+      }
+    }
+    for (const nd of tRoot.descendants()) {
+      const px = 4 + nd.x;
+      const py = 4 + nd.y;
+      canvas.strokeCircle(px, py, 1.4);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Root: ${root.data.name} · Nodes: ${tRoot.descendants().length} (${isVert ? "vertical" : "horizontal"})`
+    ].join("\n");
+  }
+
+  // ECharts Graph: Circular Graph, Cartesian Graph, 3D Force Graph
+  if (
+    (spec.kind === "circularGraph" || spec.kind === "cartesianGraph" || spec.kind === "graph3d") &&
+    spec.graph
+  ) {
+    const { nodes, links } = spec.graph;
+    if (spec.kind === "circularGraph") {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rad = Math.min(w, h) * 0.42;
+      const posMap = new Map<string, { x: number; y: number }>();
+      nodes.forEach((nd, idx) => {
+        const ang = (idx / Math.max(1, nodes.length)) * Math.PI * 2 - Math.PI / 2;
+        const px = cx + Math.cos(ang) * rad;
+        const py = cy + Math.sin(ang) * rad;
+        posMap.set(nd.id, { x: px, y: py });
+        canvas.strokeCircle(px, py, 1.8);
+      });
+      for (const lk of links) {
+        const a = posMap.get(lk.source);
+        const b = posMap.get(lk.target);
+        if (!a || !b) continue;
+        const mx = (a.x + b.x) * 0.35 + cx * 0.3;
+        const my = (a.y + b.y) * 0.35 + cy * 0.3;
+        canvas.drawLine(a.x, a.y, mx, my);
+        canvas.drawLine(mx, my, b.x, b.y);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Circular Graph: ${nodes.length} nodes · ${links.length} edges`
+      ].join("\n");
+    }
+
+    if (spec.kind === "cartesianGraph") {
+      const xCats: string[] = [];
+      const yCats: string[] = [];
+      let minNX = Infinity;
+      let maxNX = -Infinity;
+      let minNY = Infinity;
+      let maxNY = -Infinity;
+      let allNumX = nodes.length > 0;
+      let allNumY = nodes.length > 0;
+      nodes.forEach((nd, idx) => {
+        const rx = nd.x ?? idx;
+        const ry = nd.y ?? idx;
+        if (typeof rx === "number" && Number.isFinite(rx)) {
+          if (rx < minNX) minNX = rx;
+          if (rx > maxNX) maxNX = rx;
+        } else {
+          allNumX = false;
+          const sx = String(rx);
+          if (!xCats.includes(sx)) xCats.push(sx);
+        }
+        if (typeof ry === "number" && Number.isFinite(ry)) {
+          if (ry < minNY) minNY = ry;
+          if (ry > maxNY) maxNY = ry;
+        } else {
+          allNumY = false;
+          const sy = String(ry);
+          if (!yCats.includes(sy)) yCats.push(sy);
+        }
+      });
+      const posMap = new Map<string, { x: number; y: number }>();
+      nodes.forEach((nd, idx) => {
+        const rx = nd.x ?? idx;
+        const ry = nd.y ?? idx;
+        const nx =
+          allNumX && typeof rx === "number"
+            ? (rx - minNX) / Math.max(1e-9, maxNX - minNX || 1)
+            : Math.max(0, xCats.indexOf(String(rx))) / Math.max(1, xCats.length - 1);
+        const ny =
+          allNumY && typeof ry === "number"
+            ? (ry - minNY) / Math.max(1e-9, maxNY - minNY || 1)
+            : Math.max(0, yCats.indexOf(String(ry))) / Math.max(1, yCats.length - 1);
+        const px = 4 + nx * (w - 8);
+        const py = h - 4 - ny * (h - 8);
+        posMap.set(nd.id, { x: px, y: py });
+      });
+      for (const lk of links) {
+        const a = posMap.get(lk.source);
+        const b = posMap.get(lk.target);
+        if (a && b) canvas.drawLine(a.x, a.y, b.x, b.y);
+      }
+      for (const pos of posMap.values()) {
+        canvas.strokeCircle(pos.x, pos.y, 2);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Cartesian Graph: ${nodes.length} nodes · ${links.length} links`
+      ].join("\n");
+    }
+
+    // graph3d
+    const layout3d = computeForceGraph3DLayout(nodes, links, 65);
+    const projector = create3DProjector({
+      centerX: w / 2,
+      centerY: h * 0.52,
+      scale: Math.min(w * 0.52, h * 0.86),
+      yawDeg: spec.yawDeg ?? -36,
+      pitchDeg: spec.pitchDeg ?? 24
+    });
+    for (const [a, b] of projector.backEdges) {
+      canvas.drawLine(a.sx, a.sy, b.sx, b.sy);
+    }
+    const projNodes = layout3d.nodes.map((nd) => projector.project(nd.nx, nd.ny, nd.nz));
+    for (const lk of layout3d.links) {
+      const pa = projNodes[lk.sourceIndex];
+      const pb = projNodes[lk.targetIndex];
+      if (pa && pb) canvas.drawLine(pa.sx, pa.sy, pb.sx, pb.sy);
+    }
+    for (const pn of projNodes) {
+      canvas.strokeCircle(pn.sx, pn.sy, 1.8);
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    3D Force Graph: ${nodes.length} nodes · ${links.length} links`
+    ].join("\n");
+  }
+
+  // ECharts Radial: Half Donut, Nested Pie, Segmented Donut, Ring Gauge
+  if (
+    spec.kind === "halfDonut" ||
+    spec.kind === "nestedPie" ||
+    spec.kind === "segmentedDonut" ||
+    spec.kind === "ringGauge"
+  ) {
+    const s0 = spec.series[0];
+    const valKey = s0?.key ?? "value";
+    const catField = s0?.categoryKey ?? spec.x?.field ?? "name";
+    const items = spec.data.map((d, i) => ({
+      label: readX(d, catField, i),
+      val: Math.max(0, readNum(d, valKey, i) ?? 0)
+    }));
+
+    if (spec.kind === "halfDonut") {
+      const cx = w / 2;
+      const cy = h * 0.84;
+      const rOuter = Math.min(w * 0.44, h * 0.74);
+      const rInner = rOuter * 0.52;
+      const total = Math.max(1e-9, items.reduce((acc, it) => acc + it.val, 0));
+      let run = 0;
+      items.forEach((it, idx) => {
+        const f0 = run / total;
+        run += it.val;
+        const f1 = run / total;
+        const a0 = Math.PI + f0 * Math.PI;
+        const a1 = Math.PI + f1 * Math.PI;
+        const steps = Math.max(6, Math.ceil((a1 - a0) * 20));
+        const stride = (idx % 3) + 1;
+        for (let r = rInner; r <= rOuter; r += stride) {
+          for (let st = 0; st <= steps; st += stride) {
+            const ang = a0 + ((a1 - a0) * st) / steps;
+            canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+          }
+        }
+        canvas.drawLine(
+          cx + Math.cos(a0) * rInner,
+          cy + Math.sin(a0) * rInner,
+          cx + Math.cos(a0) * rOuter,
+          cy + Math.sin(a0) * rOuter
+        );
+      });
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    ${items.slice(0, 5).map((it) => `${it.label}: ${formatValue(it.val, "compact")}`).join(" · ")}`
+      ].join("\n");
+    }
+
+    if (spec.kind === "nestedPie") {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rOuter = Math.min(w, h) * 0.45;
+      const rMid = rOuter * 0.58;
+      const rInner = rOuter * 0.22;
+      const outerArcs = pieLayout(items, { value: (d) => d.val });
+      outerArcs.forEach((arc, idx) => {
+        const steps = Math.max(6, Math.ceil((arc.endAngle - arc.startAngle) * 18));
+        const stride = (idx % 2) + 1;
+        for (let r = rMid + 1.5; r <= rOuter; r += stride) {
+          for (let st = 0; st <= steps; st += stride) {
+            const ang = arc.startAngle + ((arc.endAngle - arc.startAngle) * st) / steps - Math.PI / 2;
+            canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+          }
+        }
+      });
+      canvas.strokeCircle(cx, cy, rMid);
+      canvas.strokeCircle(cx, cy, rInner);
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Outer slices: ${items.length} · Total: ${formatValue(items.reduce((a, b) => a + b.val, 0), "compact")}`
+      ].join("\n");
+    }
+
+    if (spec.kind === "segmentedDonut") {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rOuter = Math.min(w, h) * 0.44;
+      const rInner = rOuter * 0.62;
+      const segCount = Math.max(6, Math.min(60, Math.round(spec.segmentCount ?? 24)));
+      const maxV = spec.max ?? 100;
+      const activeSegs =
+        items.length <= 1
+          ? Math.round(Math.max(0, Math.min(1, (items[0]?.val ?? 0) / Math.max(1e-9, maxV))) * segCount)
+          : segCount;
+      const stepA = (Math.PI * 2) / segCount;
+      const padA = stepA * 0.22;
+      for (let i = 0; i < segCount; i++) {
+        const a0 = i * stepA - Math.PI / 2 + padA * 0.5;
+        const a1 = (i + 1) * stepA - Math.PI / 2 - padA * 0.5;
+        if (i < activeSegs) {
+          for (let r = rInner; r <= rOuter; r += 1) {
+            for (let st = 0; st <= 3; st++) {
+              const ang = a0 + ((a1 - a0) * st) / 3;
+              canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+            }
+          }
+        } else {
+          canvas.setPixel(cx + Math.cos((a0 + a1) / 2) * ((rInner + rOuter) / 2), cy + Math.sin((a0 + a1) / 2) * ((rInner + rOuter) / 2));
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Segments: ${activeSegs}/${segCount}`
+      ].join("\n");
+    }
+
+    // ringGauge
+    const cx = w / 2;
+    const cy = h / 2;
+    const rMax = Math.min(w, h) * 0.45;
+    const nRings = Math.max(1, items.length);
+    const maxV = spec.max ?? 100;
+    items.forEach((it, idx) => {
+      const r = rMax * (1 - idx * (0.62 / Math.max(1, nRings)));
+      const norm = Math.max(0, Math.min(1, it.val / Math.max(1e-9, maxV)));
+      const steps = 48;
+      for (let st = 0; st <= steps; st++) {
+        const frac = st / steps;
+        const ang = frac * Math.PI * 2 - Math.PI / 2;
+        if (frac <= norm) {
+          canvas.strokeCircle(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r, 0.7);
+        } else if (st % 4 === 0) {
+          canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+        }
+      }
+    });
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    ${items.slice(0, 4).map((it) => `${it.label}: ${formatValue(it.val, "compact")}%`).join(" · ")}`
+    ].join("\n");
+  }
+
+  // ECharts Gauges & Liquid Fill: Speedometer Gauge, Grade Gauge, Liquid Fill
+  if (
+    spec.kind === "speedometerGauge" ||
+    spec.kind === "gradeGauge" ||
+    spec.kind === "liquidFill"
+  ) {
+    const s0 = spec.series[0];
+    const valKey = s0?.key ?? "value";
+    const rawVal = spec.data.length > 0 ? (readNum(spec.data[0]!, valKey, 0) ?? 0) : 0;
+
+    if (spec.kind === "liquidFill") {
+      const maxV = spec.max ?? (rawVal > 1.5 ? 100 : 1);
+      const frac = Math.max(0, Math.min(1, rawVal / Math.max(1e-9, maxV)));
+      const cx = w / 2;
+      const cy = h / 2;
+      const rad = Math.min(w, h) * 0.43;
+      const shape = spec.liquidShape ?? "circle";
+      if (shape === "rect") {
+        canvas.strokeRect(cx - rad, cy - rad, cx + rad, cy + rad);
+      } else if (shape === "diamond") {
+        canvas.drawLine(cx, cy - rad, cx + rad, cy);
+        canvas.drawLine(cx + rad, cy, cx, cy + rad);
+        canvas.drawLine(cx, cy + rad, cx - rad, cy);
+        canvas.drawLine(cx - rad, cy, cx, cy - rad);
+      } else {
+        canvas.strokeCircle(cx, cy, rad);
+      }
+      const insideVessel = (px: number, py: number): boolean => {
+        const dx = Math.abs(px - cx);
+        const dy = Math.abs(py - cy);
+        if (shape === "rect") return dx <= rad - 1 && dy <= rad - 1;
+        if (shape === "diamond") return dx + dy <= rad - 1;
+        return dx * dx + dy * dy <= (rad - 1) * (rad - 1);
+      };
+      const baseWaveY = cy + rad - frac * (rad * 2);
+      for (let px = Math.round(cx - rad); px <= Math.round(cx + rad); px++) {
+        const waveY = baseWaveY + Math.sin((px / Math.max(1, rad)) * Math.PI * 2) * 2.2;
+        if (insideVessel(px, waveY)) canvas.setPixel(px, waveY);
+        for (let py = Math.round(waveY + 1); py <= Math.round(cy + rad); py += 2) {
+          if (insideVessel(px, py)) canvas.setPixel(px, py);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Liquid Fill (${shape}): ${Math.round(frac * 100)}%`
+      ].join("\n");
+    }
+
+    const minV = spec.min ?? 0;
+    const maxV = spec.max ?? (spec.kind === "speedometerGauge" ? 200 : 100);
+    const norm = Math.max(0, Math.min(1, (rawVal - minV) / Math.max(1e-9, maxV - minV)));
+
+    if (spec.kind === "speedometerGauge") {
+      const cx = w / 2;
+      const cy = h * 0.6;
+      const rOuter = Math.min(w * 0.42, h * 0.56);
+      const startA = (5 * Math.PI) / 6;
+      const sweepA = (4 * Math.PI) / 3;
+      const steps = 60;
+      for (let i = 0; i <= steps; i++) {
+        const ang = startA + (i / steps) * sweepA;
+        canvas.setPixel(cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter);
+        if (i % 6 === 0) {
+          canvas.drawLine(
+            cx + Math.cos(ang) * (rOuter * 0.82),
+            cy + Math.sin(ang) * (rOuter * 0.82),
+            cx + Math.cos(ang) * rOuter,
+            cy + Math.sin(ang) * rOuter
+          );
+        }
+      }
+      const needleA = startA + norm * sweepA;
+      canvas.drawLine(cx, cy, cx + Math.cos(needleA) * (rOuter * 0.78), cy + Math.sin(needleA) * (rOuter * 0.78));
+      canvas.strokeCircle(cx, cy, 1.8);
+      const unitStr = s0?.unit ? ` ${s0.unit}` : "";
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Speedometer: ${formatValue(rawVal, "number")}${unitStr} (${minV}..${maxV})`
+      ].join("\n");
+    }
+
+    // gradeGauge
+    const cx = w / 2;
+    const cy = h * 0.82;
+    const rOuter = Math.min(w * 0.44, h * 0.74);
+    const rInner = rOuter * 0.72;
+    const bands =
+      spec.gradeBands && spec.gradeBands.length > 0
+        ? spec.gradeBands
+        : [
+            { max: minV + (maxV - minV) * 0.25, label: "D" },
+            { max: minV + (maxV - minV) * 0.5, label: "C" },
+            { max: minV + (maxV - minV) * 0.75, label: "B" },
+            { max: maxV, label: "A" }
+          ];
+    for (let i = 0; i <= 48; i++) {
+      const ang = Math.PI + (i / 48) * Math.PI;
+      canvas.setPixel(cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter);
+      canvas.setPixel(cx + Math.cos(ang) * rInner, cy + Math.sin(ang) * rInner);
+    }
+    for (const b of bands) {
+      const bNorm = Math.max(0, Math.min(1, (b.max - minV) / Math.max(1e-9, maxV - minV)));
+      const bAng = Math.PI + bNorm * Math.PI;
+      canvas.drawLine(
+        cx + Math.cos(bAng) * rInner,
+        cy + Math.sin(bAng) * rInner,
+        cx + Math.cos(bAng) * rOuter,
+        cy + Math.sin(bAng) * rOuter
+      );
+    }
+    const needleA = Math.PI + norm * Math.PI;
+    canvas.drawLine(cx, cy, cx + Math.cos(needleA) * (rInner - 1.5), cy + Math.sin(needleA) * (rInner - 1.5));
+    canvas.strokeCircle(cx, cy, 1.6);
+    const activeBand = bands.find((b) => rawVal <= b.max) ?? bands[bands.length - 1];
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Grade: ${activeBand?.label ?? "A"} (${formatValue(rawVal, "number")} / ${maxV})`
+    ].join("\n");
+  }
+
+  // ECharts Polar: Polar Line & Polar Heatmap
+  if (spec.kind === "polarLine" || spec.kind === "polarHeatmap") {
+    const cx = w / 2;
+    const cy = h / 2;
+    const rMax = Math.min(w, h) * 0.44;
+    canvas.strokeCircle(cx, cy, rMax);
+    if (spec.kind === "polarLine") {
+      const xField = spec.x?.field ?? "angle";
+      let maxR = 1e-9;
+      for (const s of spec.series) {
+        for (let i = 0; i < spec.data.length; i++) {
+          const v = Math.abs(readNum(spec.data[i]!, s.key, i) ?? 0);
+          if (v > maxR) maxR = v;
+        }
+      }
+      for (const s of spec.series) {
+        let prev: { x: number; y: number } | null = null;
+        for (let i = 0; i < spec.data.length; i++) {
+          const row = spec.data[i]!;
+          const rawA = readNum(row, xField as SeriesEncoding<T>["key"], i);
+          const ang =
+            rawA !== null
+              ? (rawA * Math.PI) / 180 - Math.PI / 2
+              : (i / Math.max(1, spec.data.length)) * Math.PI * 2 - Math.PI / 2;
+          const rv = Math.abs(readNum(row, s.key, i) ?? 0);
+          const px = cx + Math.cos(ang) * ((rv / maxR) * rMax);
+          const py = cy + Math.sin(ang) * ((rv / maxR) * rMax);
+          if (prev) canvas.drawLine(prev.x, prev.y, px, py);
+          prev = { x: px, y: py };
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Polar Line: ${spec.data.length} samples`
+      ].join("\n");
+    }
+
+    // polarHeatmap
+    const angleField = spec.x?.field ?? "angle";
+    const s0 = spec.series[0];
+    const radiusField = s0?.yField ?? "radius";
+    const valKey = s0?.key ?? "value";
+    const angles: string[] = [];
+    const radii: string[] = [];
+    let maxVal = 1e-9;
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i]!;
+      const ak = readX(row, angleField, i);
+      const rk = readX(row, radiusField, i);
+      if (!angles.includes(ak)) angles.push(ak);
+      if (!radii.includes(rk)) radii.push(rk);
+      const v = Math.abs(readNum(row, valKey, i) ?? 0);
+      if (v > maxVal) maxVal = v;
+    }
+    const nA = Math.max(1, angles.length);
+    const nR = Math.max(1, radii.length);
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i]!;
+      const ai = Math.max(0, angles.indexOf(readX(row, angleField, i)));
+      const ri = Math.max(0, radii.indexOf(readX(row, radiusField, i)));
+      const v = Math.abs(readNum(row, valKey, i) ?? 0) / maxVal;
+      if (v <= 0.05) continue;
+      const a0 = (ai / nA) * Math.PI * 2 - Math.PI / 2;
+      const a1 = ((ai + 1) / nA) * Math.PI * 2 - Math.PI / 2;
+      const r0 = (ri / nR) * rMax;
+      const r1 = ((ri + 1) / nR) * rMax;
+      const stride = v > 0.66 ? 1 : v > 0.33 ? 2 : 3;
+      for (let r = r0 + 1; r <= r1; r += stride) {
+        for (let st = 0; st <= 4; st += stride) {
+          const ang = a0 + ((a1 - a0) * st) / 4;
+          canvas.setPixel(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+        }
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Polar Heatmap: ${angles.length} sectors × ${radii.length} rings`
+    ].join("\n");
+  }
+
+  // ECharts 2D / Custom / v6: Lines (Geo & Cartesian Curved Trajectories)
+  if (spec.kind === "lines") {
+    const rows = spec.data as readonly Record<string, unknown>[];
+    const sample = rows[0] ?? {};
+    const isGeo =
+      spec.linesMode === "geo" ||
+      (spec.linesMode !== "cartesian" &&
+        ("fromLon" in sample || "toLon" in sample || "lon1" in sample || Boolean(spec.geoFeatures)));
+    if (isGeo) {
+      const features =
+        spec.geoFeatures && spec.geoFeatures.length > 0
+          ? spec.geoFeatures
+          : WORLD_REGIONS_GEOJSON.features;
+      const projection = createGeoProjection(features, w, h, { type: "naturalEarth", padding: 2 });
+      for (const f of features) {
+        const rings =
+          f.geometry.type === "Polygon"
+            ? f.geometry.coordinates
+            : f.geometry.type === "MultiPolygon"
+              ? f.geometry.coordinates.flat()
+              : [];
+        for (const ring of rings) {
+          for (let i = 0; i < ring.length - 1; i++) {
+            const p0 = projection.project(ring[i]![0], ring[i]![1]);
+            const p1 = projection.project(ring[i + 1]![0], ring[i + 1]![1]);
+            if (p0 && p1) canvas.drawLine(p0[0], p0[1], p1[0], p1[1]);
+          }
+        }
+      }
+      for (const r of rows) {
+        const lon1 = Number(r.fromLon ?? r.lon1 ?? 0);
+        const lat1 = Number(r.fromLat ?? r.lat1 ?? 0);
+        const lon2 = Number(r.toLon ?? r.lon2 ?? 0);
+        const lat2 = Number(r.toLat ?? r.lat2 ?? 0);
+        const p0 = projection.project(lon1, lat1);
+        const p1 = projection.project(lon2, lat2);
+        if (!p0 || !p1) continue;
+        const mx = (p0[0] + p1[0]) / 2;
+        const my = (p0[1] + p1[1]) / 2 - Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * 0.22;
+        let prevX = p0[0];
+        let prevY = p0[1];
+        for (let st = 1; st <= 10; st++) {
+          const t = st / 10;
+          const u = 1 - t;
+          const qx = u * u * p0[0] + 2 * u * t * mx + t * t * p1[0];
+          const qy = u * u * p0[1] + 2 * u * t * my + t * t * p1[1];
+          canvas.drawLine(prevX, prevY, qx, qy);
+          prevX = qx;
+          prevY = qy;
+        }
+        canvas.strokeCircle(p1[0], p1[1], 1.6);
+      }
+    } else {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const r of rows) {
+        const xs = [Number(r.x1 ?? r.fromX ?? 0), Number(r.x2 ?? r.toX ?? 1)];
+        const ys = [Number(r.y1 ?? r.fromY ?? 0), Number(r.y2 ?? r.toY ?? 1)];
+        for (const vx of xs) {
+          if (Number.isFinite(vx)) {
+            if (vx < minX) minX = vx;
+            if (vx > maxX) maxX = vx;
+          }
+        }
+        for (const vy of ys) {
+          if (Number.isFinite(vy)) {
+            if (vy < minY) minY = vy;
+            if (vy > maxY) maxY = vy;
+          }
+        }
+      }
+      if (!Number.isFinite(minX)) {
+        minX = 0;
+        maxX = 1;
+        minY = 0;
+        maxY = 1;
+      }
+      const spanX = maxX - minX || 1;
+      const spanY = maxY - minY || 1;
+      for (const r of rows) {
+        const x0 = 3 + ((Number(r.x1 ?? r.fromX ?? 0) - minX) / spanX) * (w - 6);
+        const y0 = h - 3 - ((Number(r.y1 ?? r.fromY ?? 0) - minY) / spanY) * (h - 6);
+        const x1 = 3 + ((Number(r.x2 ?? r.toX ?? 1) - minX) / spanX) * (w - 6);
+        const y1 = h - 3 - ((Number(r.y2 ?? r.toY ?? 1) - minY) / spanY) * (h - 6);
+        const mx = (x0 + x1) / 2;
+        const my = Math.max(1, (y0 + y1) / 2 - Math.abs(x1 - x0) * 0.18);
+        canvas.drawLine(x0, y0, mx, my);
+        canvas.drawLine(mx, my, x1, y1);
+        canvas.strokeCircle(x1, y1, 1.5);
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Lines (${isGeo ? "geo" : "cartesian"}): ${rows.length} trajectories`
+    ].join("\n");
+  }
+
+  // ECharts Custom / v6: Profile Swimlanes & Stage Timeline
+  if (spec.kind === "profile" || spec.kind === "stage") {
+    const laneField = spec.x?.field ?? (spec.kind === "profile" ? "category" : "stage");
+    const s0 = spec.series[0];
+    const startKey = (s0?.lowKey ?? "start") as SeriesEncoding<T>["key"];
+    const endKey = (s0?.highKey ?? s0?.key ?? "end") as SeriesEncoding<T>["key"];
+    const lanes: string[] = [];
+    let minT = Infinity;
+    let maxT = -Infinity;
+    const intervals: { laneIdx: number; start: number; end: number }[] = [];
+    for (let i = 0; i < spec.data.length; i++) {
+      const row = spec.data[i]!;
+      const lane = readX(row, laneField, i);
+      if (!lanes.includes(lane)) lanes.push(lane);
+      const t0 = readNum(row, startKey, i) ?? i;
+      const t1 = readNum(row, endKey, i) ?? t0 + 1;
+      const lo = Math.min(t0, t1);
+      const hi = Math.max(t0, t1);
+      if (lo < minT) minT = lo;
+      if (hi > maxT) maxT = hi;
+      intervals.push({ laneIdx: lanes.indexOf(lane), start: lo, end: hi });
+    }
+    if (!Number.isFinite(minT)) {
+      minT = 0;
+      maxT = 1;
+    }
+    const spanT = Math.max(1e-9, maxT - minT);
+    const nLanes = Math.max(1, lanes.length);
+    const laneStep = h / nLanes;
+    const barH = Math.max(1.5, laneStep * 0.52);
+
+    const sorted =
+      spec.kind === "stage"
+        ? [...intervals].sort((a, b) => a.start - b.start)
+        : intervals;
+
+    sorted.forEach((iv, idx) => {
+      const x0 = 2 + ((iv.start - minT) / spanT) * (w - 4);
+      const x1 = Math.max(x0 + 2, 2 + ((iv.end - minT) / spanT) * (w - 4));
+      const ym = (iv.laneIdx + 0.5) * laneStep;
+      canvas.fillRect(x0, ym - barH / 2, x1, ym + barH / 2);
+      if (spec.kind === "stage" && idx > 0) {
+        const prev = sorted[idx - 1]!;
+        const px1 = 2 + ((prev.end - minT) / spanT) * (w - 4);
+        const pym = (prev.laneIdx + 0.5) * laneStep;
+        canvas.drawLine(px1, pym, x0, ym);
+      }
+    });
+
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Lanes: ${lanes.slice(0, 5).join(" · ")} (${intervals.length} spans)`
+    ].join("\n");
+  }
+
+  // ECharts Custom: Error Bar & Profit Variable-Width Baseline Chart
+  if (spec.kind === "errorBar" || spec.kind === "profit") {
+    const s0 = spec.series[0];
+    if (spec.kind === "errorBar" && spec.data.length > 0 && s0) {
+      const lowKey = (s0.lowKey ?? "low") as SeriesEncoding<T>["key"];
+      const highKey = (s0.highKey ?? "high") as SeriesEncoding<T>["key"];
+      const isScatter = spec.errorPrimaryMark === "scatter";
+      let loV = isScatter ? Infinity : 0;
+      let hiV = -Infinity;
+      for (let i = 0; i < spec.data.length; i++) {
+        const r = spec.data[i]!;
+        const v = readNum(r, s0.key, i);
+        const lo = readNum(r, lowKey, i) ?? v;
+        const hi = readNum(r, highKey, i) ?? v;
+        for (const cand of [v, lo, hi]) {
+          if (cand !== null) {
+            if (cand < loV) loV = cand;
+            if (cand > hiV) hiV = cand;
+          }
+        }
+      }
+      if (!Number.isFinite(loV) || !Number.isFinite(hiV) || loV === hiV) {
+        loV = 0;
+        hiV = 100;
+      }
+      const span = hiV - loV;
+      const mapY = (v: number) => h - 2 - ((v - loV) / span) * (h - 4);
+      const step = w / spec.data.length;
+      const yZero = mapY(Math.max(loV, Math.min(hiV, 0)));
+      for (let i = 0; i < spec.data.length; i++) {
+        const r = spec.data[i]!;
+        const v = readNum(r, s0.key, i);
+        if (v === null) continue;
+        const lo = readNum(r, lowKey, i) ?? v;
+        const hi = readNum(r, highKey, i) ?? v;
+        const cx = (i + 0.5) * step;
+        if (isScatter) {
+          canvas.strokeCircle(cx, mapY(v), 1.8);
+        } else {
+          const bw = Math.max(2, step * 0.42);
+          canvas.fillRect(cx - bw / 2, mapY(v), cx + bw / 2, yZero, 2);
+        }
+        const yLo = mapY(lo);
+        const yHi = mapY(hi);
+        const cap = Math.max(1.5, step * 0.2);
+        canvas.drawLine(cx, yHi, cx, yLo);
+        canvas.drawLine(cx - cap, yHi, cx + cap, yHi);
+        canvas.drawLine(cx - cap, yLo, cx + cap, yLo);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Error Bar (${isScatter ? "scatter" : "bar"}): ${spec.data.length} items`
+      ].join("\n");
+    }
+
+    if (spec.kind === "profit" && spec.data.length > 0 && s0) {
+      const widthKey = (s0.sizeKey ?? "volume") as SeriesEncoding<T>["key"];
+      let minP = 0;
+      let maxP = 0;
+      let totalW = 0;
+      const items = spec.data.map((r, i) => {
+        const p = readNum(r, s0.key, i) ?? 0;
+        const wt = Math.max(1, readNum(r, widthKey, i) ?? 1);
+        if (p < minP) minP = p;
+        if (p > maxP) maxP = p;
+        totalW += wt;
+        return { p, wt };
+      });
+      const spanP = Math.max(1e-9, maxP - minP || 1);
+      const mapY = (v: number) => h - 2 - ((v - minP) / spanP) * (h - 4);
+      const yZero = mapY(0);
+      canvas.drawLine(0, yZero, w, yZero);
+      let curX = 2;
+      const availW = Math.max(4, w - 4);
+      for (const it of items) {
+        const bw = Math.max(1.5, (it.wt / Math.max(1e-9, totalW)) * availW);
+        const yVal = mapY(it.p);
+        canvas.fillRect(curX, Math.min(yZero, yVal), curX + bw - 0.8, Math.max(yZero, yVal), it.p >= 0 ? 1 : 2);
+        curX += bw;
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Profit/Loss Segments: ${items.length} · Range ${formatValue(minP, "compact")}..${formatValue(maxP, "compact")}`
+      ].join("\n");
+    }
+  }
+
+  // ECharts v6 / Extension / Statistical 2D: Contour, Hexbin, ScatterRegression, CalendarPie, Matrix, ScatterMatrix
+  if (
+    spec.kind === "contour" ||
+    spec.kind === "hexbin" ||
+    spec.kind === "scatterRegression" ||
+    spec.kind === "calendarPie" ||
+    spec.kind === "matrix" ||
+    spec.kind === "scatterMatrix"
+  ) {
+    if (spec.kind === "contour") {
+      const xField = spec.x?.field ?? "x";
+      const s0 = spec.series[0];
+      const yField = s0?.yField ?? "y";
+      const zField = spec.zField;
+      const rawPts: { x: number; y: number; z?: number }[] = [];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < spec.data.length; i++) {
+        const r = spec.data[i]!;
+        const vx = readNum(r, xField as SeriesEncoding<T>["key"], i);
+        const vy = readNum(r, yField as SeriesEncoding<T>["key"], i);
+        if (vx === null || vy === null) continue;
+        const vz = zField ? readNum(r, zField as SeriesEncoding<T>["key"], i) : null;
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        rawPts.push({ x: vx, y: vy, ...(vz !== null ? { z: vz } : {}) });
+      }
+      if (rawPts.length > 0) {
+        const spanX = maxX - minX || 1;
+        const spanY = maxY - minY || 1;
+        const normPts = rawPts.map((p) => ({
+          x: ((p.x - minX) / spanX) * w,
+          y: h - ((p.y - minY) / spanY) * h,
+          ...(p.z !== undefined ? { z: p.z } : {})
+        }));
+        const iso = computeContourIsolines({
+          points: normPts,
+          width: w,
+          height: h,
+          cols: 24,
+          rows: 16,
+          levelCount: spec.contourLevels ?? 5
+        });
+        for (const lv of iso.levels) {
+          for (const seg of lv.segments) {
+            canvas.drawLine(seg.x1, seg.y1, seg.x2, seg.y2);
+          }
+        }
+        if (spec.contourShowPoints !== false) {
+          for (const p of normPts) canvas.setPixel(p.x, p.y);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Contour Isolines: ${spec.contourLevels ?? 5} levels · ${rawPts.length} samples`
+      ].join("\n");
+    }
+
+    if (spec.kind === "hexbin") {
+      const xField = spec.x?.field ?? "x";
+      const yKey = spec.series[0]?.key ?? "y";
+      const pts: { x: number; y: number }[] = [];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < spec.data.length; i++) {
+        const vx = readNum(spec.data[i]!, xField as SeriesEncoding<T>["key"], i);
+        const vy = readNum(spec.data[i]!, yKey, i);
+        if (vx === null || vy === null) continue;
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        pts.push({ x: vx, y: vy });
+      }
+      const spanX = maxX - minX || 1;
+      const spanY = maxY - minY || 1;
+      const hex = computeHexbinLayout(pts, {
+        getX: (p) => 4 + ((p.x - minX) / spanX) * (w - 8),
+        getY: (p) => h - 4 - ((p.y - minY) / spanY) * (h - 8),
+        radius: 5
+      });
+      for (const cell of hex.cells) {
+        canvas.strokeCircle(cell.cx, cell.cy, 3.8);
+        if (cell.count / Math.max(1, hex.maxCount) > 0.5) {
+          canvas.setPixel(cell.cx, cell.cy);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Hexbins: ${hex.cells.length} cells (${pts.length} points)`
+      ].join("\n");
+    }
+
+    if (spec.kind === "scatterRegression") {
+      const xField = spec.x?.field ?? "x";
+      const yKey = spec.series[0]?.key ?? "y";
+      const pts: { x: number; y: number }[] = [];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < spec.data.length; i++) {
+        const vx = readNum(spec.data[i]!, xField as SeriesEncoding<T>["key"], i);
+        const vy = readNum(spec.data[i]!, yKey, i);
+        if (vx === null || vy === null) continue;
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        pts.push({ x: vx, y: vy });
+      }
+      const reg = computeRegressionCurve(pts, {
+        model: spec.regressionModel ?? "linear",
+        ...(spec.regressionDegree !== undefined ? { degree: spec.regressionDegree } : {}),
+        sampleCount: 32
+      });
+      for (const cp of reg.curvePoints) {
+        if (cp.y < minY) minY = cp.y;
+        if (cp.y > maxY) maxY = cp.y;
+      }
+      const spanX = maxX - minX || 1;
+      const spanY = maxY - minY || 1;
+      const mapX = (v: number) => 3 + ((v - minX) / spanX) * (w - 6);
+      const mapY = (v: number) => h - 3 - ((v - minY) / spanY) * (h - 6);
+      for (const p of pts) canvas.strokeCircle(mapX(p.x), mapY(p.y), 1.3);
+      for (let i = 0; i < reg.curvePoints.length - 1; i++) {
+        const a = reg.curvePoints[i]!;
+        const b = reg.curvePoints[i + 1]!;
+        canvas.drawLine(mapX(a.x), mapY(a.y), mapX(b.x), mapY(b.y));
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    ${reg.equation}  (R² = ${reg.rSquared.toFixed(3)})`
+      ].join("\n");
+    }
+
+    if (spec.kind === "calendarPie") {
+      const nDays = Math.max(1, spec.data.length);
+      const gridCols = Math.min(7, nDays);
+      const gridRows = Math.max(1, Math.ceil(nDays / gridCols));
+      const cellW = w / gridCols;
+      const cellH = h / gridRows;
+      const rPie = Math.max(1.8, Math.min(cellW, cellH) * 0.36);
+      for (let i = 0; i < nDays; i++) {
+        const c = i % gridCols;
+        const r = Math.floor(i / gridCols);
+        const cx = (c + 0.5) * cellW;
+        const cy = (r + 0.5) * cellH;
+        canvas.strokeCircle(cx, cy, rPie);
+        const vals = spec.series.map((s) => Math.max(0, readNum(spec.data[i]!, s.key, i) ?? 0));
+        const sum = Math.max(1e-9, vals.reduce((a, b) => a + b, 0));
+        let run = 0;
+        for (const v of vals) {
+          const ang = (run / sum) * Math.PI * 2 - Math.PI / 2;
+          canvas.drawLine(cx, cy, cx + Math.cos(ang) * rPie, cy + Math.sin(ang) * rPie);
+          run += v;
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Calendar Pie: ${nDays} days × ${spec.series.length} slices`
+      ].join("\n");
+    }
+
+    if (spec.kind === "matrix") {
+      const colField = spec.x?.field ?? "col";
+      const s0 = spec.series[0];
+      const rowField = s0?.yField ?? "row";
+      const valKey = s0?.key ?? "value";
+      const colNames: string[] = [];
+      const rowNames: string[] = [];
+      let maxAbs = 1e-9;
+      for (let i = 0; i < spec.data.length; i++) {
+        const r = spec.data[i]!;
+        const cn = readX(r, colField, i);
+        const rn = readX(r, rowField, i);
+        if (!colNames.includes(cn)) colNames.push(cn);
+        if (!rowNames.includes(rn)) rowNames.push(rn);
+        const v = Math.abs(readNum(r, valKey, i) ?? 0);
+        if (v > maxAbs) maxAbs = v;
+      }
+      const nC = Math.max(1, colNames.length);
+      const nR = Math.max(1, rowNames.length);
+      const cellW = w / nC;
+      const cellH = h / nR;
+      for (let i = 0; i < spec.data.length; i++) {
+        const r = spec.data[i]!;
+        const ci = Math.max(0, colNames.indexOf(readX(r, colField, i)));
+        const ri = Math.max(0, rowNames.indexOf(readX(r, rowField, i)));
+        const norm = Math.abs(readNum(r, valKey, i) ?? 0) / maxAbs;
+        const x0 = ci * cellW;
+        const y0 = ri * cellH;
+        canvas.strokeRect(x0, y0, x0 + cellW, y0 + cellH);
+        const rad = Math.max(1, norm * Math.min(cellW, cellH) * 0.36);
+        canvas.strokeCircle(x0 + cellW / 2, y0 + cellH / 2, rad);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Matrix: ${rowNames.length} × ${colNames.length} (${spec.matrixCellMark ?? "heatmap"})`
+      ].join("\n");
+    }
+
+    // scatterMatrix
+    const dims =
+      spec.matrixDimensions && spec.matrixDimensions.length > 0
+        ? spec.matrixDimensions
+        : spec.series.map((s) => (typeof s.key === "string" ? s.key : (s.id ?? "x")));
+    const k = Math.max(1, dims.length);
+    const cellW = w / k;
+    const cellH = h / k;
+    for (let r = 0; r < k; r++) {
+      for (let c = 0; c < k; c++) {
+        const x0 = c * cellW;
+        const y0 = r * cellH;
+        canvas.strokeRect(x0, y0, x0 + cellW - 1, y0 + cellH - 1);
+        const kx = dims[c]!;
+        const ky = dims[r]!;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i < spec.data.length; i++) {
+          const vx = readNum(spec.data[i]!, kx as SeriesEncoding<T>["key"], i);
+          const vy = readNum(spec.data[i]!, ky as SeriesEncoding<T>["key"], i);
+          if (vx !== null) {
+            if (vx < minX) minX = vx;
+            if (vx > maxX) maxX = vx;
+          }
+          if (vy !== null) {
+            if (vy < minY) minY = vy;
+            if (vy > maxY) maxY = vy;
+          }
+        }
+        const sx = maxX - minX || 1;
+        const sy = maxY - minY || 1;
+        for (let i = 0; i < spec.data.length; i++) {
+          const vx = readNum(spec.data[i]!, kx as SeriesEncoding<T>["key"], i);
+          const vy = readNum(spec.data[i]!, ky as SeriesEncoding<T>["key"], i);
+          if (vx === null || vy === null) continue;
+          const px = x0 + 1.5 + ((vx - minX) / sx) * Math.max(1, cellW - 4);
+          const py = y0 + cellH - 2.5 - ((vy - minY) / sy) * Math.max(1, cellH - 4);
+          canvas.setPixel(px, py);
+        }
+      }
+    }
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    SPLOM Dimensions: ${dims.join(" × ")}`
+    ].join("\n");
+  }
+
+  // ECharts-GL 3D Spatial: Scatter3D, Line3D, Surface3D, Bar3DGrid, Globe3D, FlowGL, Map3D, Polygons3D
+  if (
+    spec.kind === "scatter3d" ||
+    spec.kind === "line3d" ||
+    spec.kind === "surface3d" ||
+    spec.kind === "bar3dGrid" ||
+    spec.kind === "globe3d" ||
+    spec.kind === "flowGL" ||
+    spec.kind === "map3d" ||
+    spec.kind === "polygons3d"
+  ) {
+    if (spec.kind === "globe3d") {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rad = Math.min(w, h) * 0.45;
+      const centerLonDeg = spec.centerLonDeg ?? 15;
+      const centerLatDeg = spec.centerLatDeg ?? 20;
+      canvas.strokeCircle(cx, cy, rad);
+      const features =
+        spec.geoFeatures && spec.geoFeatures.length > 0
+          ? spec.geoFeatures
+          : WORLD_REGIONS_GEOJSON.features;
+      for (const f of features) {
+        const rings =
+          f.geometry.type === "Polygon"
+            ? f.geometry.coordinates
+            : f.geometry.type === "MultiPolygon"
+              ? f.geometry.coordinates.flat()
+              : [];
+        for (const ring of rings) {
+          for (let i = 0; i < ring.length - 1; i++) {
+            const p0 = projectGlobePoint(ring[i]![0], ring[i]![1], { cx, cy, radius: rad, centerLonDeg, centerLatDeg });
+            const p1 = projectGlobePoint(ring[i + 1]![0], ring[i + 1]![1], { cx, cy, radius: rad, centerLonDeg, centerLatDeg });
+            if (p0.visible && p1.visible) canvas.drawLine(p0.sx, p0.sy, p1.sx, p1.sy);
+          }
+        }
+      }
+      for (const fl of spec.globeFlights ?? []) {
+        const arcPts = globeGreatCircleArc(fl.from, fl.to, {
+          cx,
+          cy,
+          radius: rad,
+          centerLonDeg,
+          centerLatDeg,
+          steps: 18
+        });
+        for (let i = 0; i < arcPts.length - 1; i++) {
+          const a = arcPts[i]!;
+          const b = arcPts[i + 1]!;
+          if (a.visible && b.visible) canvas.drawLine(a.sx, a.sy, b.sx, b.sy);
+        }
+      }
+      for (const row of spec.data as readonly Record<string, unknown>[]) {
+        if (typeof row.lon === "number" && typeof row.lat === "number") {
+          const p = projectGlobePoint(row.lon, row.lat, { cx, cy, radius: rad, centerLonDeg, centerLatDeg });
+          if (p.visible) canvas.strokeCircle(p.sx, p.sy, 1.6);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    3D Globe: ${spec.data.length} hubs · ${(spec.globeFlights ?? []).length} flights`
+      ].join("\n");
+    }
+
+    if (spec.kind === "flowGL") {
+      const rows = spec.data as readonly Record<string, unknown>[];
+      const xField = spec.x?.field ?? "x";
+      const s0 = spec.series[0];
+      const yField = s0?.yField ?? "y";
+      const vxKey = typeof s0?.key === "string" ? s0.key : "vx";
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      const samples: { nx: number; ny: number; vx: number; vy: number }[] = [];
+      for (const r of rows) {
+        const x = Number(r[xField] ?? 0);
+        const y = Number(r[yField] ?? 0);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      const sx = maxX - minX || 1;
+      const sy = maxY - minY || 1;
+      for (const r of rows) {
+        const x = Number(r[xField] ?? 0);
+        const y = Number(r[yField] ?? 0);
+        const vx = Number(r[vxKey] ?? r.vx ?? r.u ?? 0);
+        const vy = Number(r.vy ?? r.v ?? 0);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(vx) && Number.isFinite(vy)) {
+          samples.push({ nx: (x - minX) / sx, ny: (y - minY) / sy, vx, vy });
+        }
+      }
+      const flow = computeStreamlineTrails({
+        width: w,
+        height: h,
+        cols: 8,
+        rows: 5,
+        steps: 10,
+        sampleVelocity: (nx, ny) => {
+          if (samples.length === 0) {
+            return [Math.sin(ny * Math.PI * 2), Math.cos(nx * Math.PI * 2)];
+          }
+          let wx = 0;
+          let wy = 0;
+          let wSum = 0;
+          for (const sp of samples) {
+            const d2 = (sp.nx - nx) ** 2 + (sp.ny - ny) ** 2 + 0.005;
+            const wt = 1 / d2;
+            wx += sp.vx * wt;
+            wy += sp.vy * wt;
+            wSum += wt;
+          }
+          return wSum > 0 ? [wx / wSum, -wy / wSum] : [1, 0];
+        }
+      });
+      for (const tr of flow.trails) {
+        for (let i = 0; i < tr.points.length - 1; i++) {
+          const a = tr.points[i]!;
+          const b = tr.points[i + 1]!;
+          canvas.drawLine(a.x, a.y, b.x, b.y);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Flow Field: ${flow.trails.length} streamlines`
+      ].join("\n");
+    }
+
+    const projector = create3DProjector({
+      centerX: w / 2,
+      centerY: h * 0.54,
+      scale: Math.min(w * 0.52, h * 0.86),
+      yawDeg: spec.yawDeg ?? -38,
+      pitchDeg: spec.pitchDeg ?? 26
+    });
+    for (const [a, b] of projector.backEdges) {
+      canvas.drawLine(a.sx, a.sy, b.sx, b.sy);
+    }
+
+    if (spec.kind === "map3d") {
+      const features =
+        spec.geoFeatures && spec.geoFeatures.length > 0
+          ? spec.geoFeatures
+          : WORLD_REGIONS_GEOJSON.features;
+      const regField = spec.x?.field ?? "code";
+      const valKey = spec.series[0]?.key ?? "value";
+      const valMap = new Map<string, number>();
+      let maxV = 1e-9;
+      for (let i = 0; i < spec.data.length; i++) {
+        const k = readX(spec.data[i]!, regField, i).toUpperCase();
+        const v = Math.max(0, readNum(spec.data[i]!, valKey, i) ?? 0);
+        valMap.set(k, v);
+        if (v > maxV) maxV = v;
+      }
+      for (const f of features) {
+        const code = String(f.properties?.code ?? f.id ?? "").toUpperCase();
+        const name = String(f.properties?.name ?? "").toUpperCase();
+        const val = valMap.get(code) ?? valMap.get(name) ?? 0;
+        const topZ = 0.08 + (val / maxV) * 0.65;
+        const rings =
+          f.geometry.type === "Polygon"
+            ? f.geometry.coordinates
+            : f.geometry.type === "MultiPolygon"
+              ? f.geometry.coordinates.flat()
+              : [];
+        for (const ring of rings) {
+          for (let i = 0; i < ring.length - 1; i++) {
+            const nx0 = (ring[i]![0] + 180) / 360;
+            const ny0 = 1 - (ring[i]![1] + 90) / 180;
+            const nx1 = (ring[i + 1]![0] + 180) / 360;
+            const ny1 = 1 - (ring[i + 1]![1] + 90) / 180;
+            const t0 = projector.project(nx0, ny0, topZ);
+            const t1 = projector.project(nx1, ny1, topZ);
+            canvas.drawLine(t0.sx, t0.sy, t1.sx, t1.sy);
+            if (i % 3 === 0) {
+              const b0 = projector.project(nx0, ny0, 0);
+              canvas.drawLine(b0.sx, b0.sy, t0.sx, t0.sy);
+            }
+          }
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    3D Extruded Map: ${features.length} regions`
+      ].join("\n");
+    }
+
+    if (spec.kind === "polygons3d") {
+      const polys =
+        spec.polygons3d && spec.polygons3d.length > 0
+          ? spec.polygons3d
+          : (spec.data as readonly Record<string, unknown>[]).map((r, idx) => {
+              const cx = Number(r.x ?? (idx % 4) * 25 + 15);
+              const cy = Number(r.y ?? Math.floor(idx / 4) * 25 + 15);
+              const s = Number(r.size ?? 8);
+              const hVal = Number(r[spec.zField ?? "height"] ?? r.height ?? r.value ?? 20);
+              return {
+                vertices: [
+                  [cx - s, cy - s],
+                  [cx + s, cy - s],
+                  [cx + s, cy + s],
+                  [cx - s, cy + s]
+                ] as const,
+                height: hVal
+              };
+            });
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let maxH = 1e-9;
+      for (const pl of polys) {
+        if (pl.height > maxH) maxH = pl.height;
+        for (const v of pl.vertices) {
+          if (v[0] < minX) minX = v[0];
+          if (v[0] > maxX) maxX = v[0];
+          if (v[1] < minY) minY = v[1];
+          if (v[1] > maxY) maxY = v[1];
+        }
+      }
+      const sx = maxX - minX || 1;
+      const sy = maxY - minY || 1;
+      for (const pl of polys) {
+        const topZ = Math.max(0.05, (pl.height / maxH) * 0.85);
+        const nVerts = pl.vertices.length;
+        for (let i = 0; i < nVerts; i++) {
+          const v0 = pl.vertices[i]!;
+          const v1 = pl.vertices[(i + 1) % nVerts]!;
+          const nx0 = (v0[0] - minX) / sx;
+          const ny0 = (v0[1] - minY) / sy;
+          const nx1 = (v1[0] - minX) / sx;
+          const ny1 = (v1[1] - minY) / sy;
+          const b0 = projector.project(nx0, ny0, 0);
+          const t0 = projector.project(nx0, ny0, topZ);
+          const t1 = projector.project(nx1, ny1, topZ);
+          canvas.drawLine(b0.sx, b0.sy, t0.sx, t0.sy);
+          canvas.drawLine(t0.sx, t0.sy, t1.sx, t1.sy);
+        }
+      }
+      for (const [a, b] of projector.frontEdges) canvas.drawLine(a.sx, a.sy, b.sx, b.sy);
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    3D Extruded Polygons: ${polys.length} prisms`
+      ].join("\n");
+    }
+
+    // scatter3d / line3d / surface3d / bar3dGrid
+    const xField = spec.x?.field ?? "x";
+    const s0 = spec.series[0];
+    const yField = s0?.yField ?? "y";
+    const zKey = (spec.zField ?? s0?.key ?? "z") as SeriesEncoding<T>["key"];
+    const xCats: string[] = [];
+    const yCats: string[] = [];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = spec.kind === "bar3dGrid" ? 0 : Infinity;
+    let maxZ = -Infinity;
+    let numX = true;
+    let numY = true;
+    for (let i = 0; i < spec.data.length; i++) {
+      const r = spec.data[i]!;
+      const vx = readNum(r, xField as SeriesEncoding<T>["key"], i);
+      const vy = readNum(r, yField as SeriesEncoding<T>["key"], i);
+      const vz = readNum(r, zKey, i) ?? 0;
+      if (vx !== null) {
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+      } else {
+        numX = false;
+        const sx = readX(r, xField, i);
+        if (!xCats.includes(sx)) xCats.push(sx);
+      }
+      if (vy !== null) {
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+      } else {
+        numY = false;
+        const sy = readX(r, yField, i);
+        if (!yCats.includes(sy)) yCats.push(sy);
+      }
+      if (vz < minZ) minZ = vz;
+      if (vz > maxZ) maxZ = vz;
+    }
+    if (!Number.isFinite(minZ)) {
+      minZ = 0;
+      maxZ = 1;
+    }
+    const spanZ = maxZ - minZ || 1;
+    const pts3d = spec.data.map((r, i) => {
+      const vx = readNum(r, xField as SeriesEncoding<T>["key"], i);
+      const vy = readNum(r, yField as SeriesEncoding<T>["key"], i);
+      const vz = readNum(r, zKey, i) ?? 0;
+      const nx =
+        numX && vx !== null
+          ? (vx - minX) / (maxX - minX || 1)
+          : (Math.max(0, xCats.indexOf(readX(r, xField, i))) + 0.5) / Math.max(1, xCats.length);
+      const ny =
+        numY && vy !== null
+          ? (vy - minY) / (maxY - minY || 1)
+          : (Math.max(0, yCats.indexOf(readX(r, yField, i))) + 0.5) / Math.max(1, yCats.length);
+      const nz = (vz - minZ) / spanZ;
+      return { nx, ny, nz, p: projector.project(nx, ny, nz) };
+    });
+
+    if (spec.kind === "scatter3d") {
+      for (const pt of pts3d) canvas.strokeCircle(pt.p.sx, pt.p.sy, 1.5);
+    } else if (spec.kind === "line3d") {
+      for (let i = 0; i < pts3d.length - 1; i++) {
+        canvas.drawLine(pts3d[i]!.p.sx, pts3d[i]!.p.sy, pts3d[i + 1]!.p.sx, pts3d[i + 1]!.p.sy);
+      }
+    } else if (spec.kind === "bar3dGrid") {
+      for (const pt of pts3d) {
+        const b = projector.project(pt.nx, pt.ny, 0);
+        canvas.drawLine(b.sx, b.sy, pt.p.sx, pt.p.sy);
+        canvas.strokeCircle(pt.p.sx, pt.p.sy, 1);
+      }
+    } else {
+      // surface3d mesh lines
+      const gridSide = Math.max(2, Math.round(Math.sqrt(pts3d.length)));
+      for (let i = 0; i < pts3d.length; i++) {
+        const cur = pts3d[i]!;
+        if ((i + 1) % gridSide !== 0 && i + 1 < pts3d.length) {
+          const right = pts3d[i + 1]!;
+          canvas.drawLine(cur.p.sx, cur.p.sy, right.p.sx, right.p.sy);
+        }
+        if (i + gridSide < pts3d.length) {
+          const down = pts3d[i + gridSide]!;
+          canvas.drawLine(cur.p.sx, cur.p.sy, down.p.sx, down.p.sy);
+        }
+      }
+    }
+
+    for (const [a, b] of projector.frontEdges) canvas.drawLine(a.sx, a.sy, b.sx, b.sy);
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    3D ${spec.kind}: ${pts3d.length} samples (Z ${formatValue(minZ, "compact")}..${formatValue(maxZ, "compact")})`
+    ].join("\n");
+  }
+
+  // ECharts 2D Specialized Cartesian: Bump, BarRace, PictorialBar, EffectScatter, SingleAxisScatter, ThemeRiver, CyclePlot
+  if (
+    (spec.kind === "bump" ||
+      spec.kind === "barRace" ||
+      spec.kind === "pictorialBar" ||
+      spec.kind === "effectScatter" ||
+      spec.kind === "singleAxisScatter" ||
+      spec.kind === "themeRiver" ||
+      spec.kind === "cyclePlot") &&
+    spec.data.length > 0
+  ) {
+    if (spec.kind === "bump") {
+      let minRank = Infinity;
+      let maxRank = -Infinity;
+      for (const s of spec.series) {
+        for (let i = 0; i < spec.data.length; i++) {
+          const v = readNum(spec.data[i]!, s.key, i);
+          if (v !== null) {
+            if (v < minRank) minRank = v;
+            if (v > maxRank) maxRank = v;
+          }
+        }
+      }
+      if (!Number.isFinite(minRank)) {
+        minRank = 1;
+        maxRank = 4;
+      }
+      const spanR = maxRank - minRank || 1;
+      for (const s of spec.series) {
+        let prev: { x: number; y: number } | null = null;
+        for (let i = 0; i < spec.data.length; i++) {
+          const v = readNum(spec.data[i]!, s.key, i);
+          if (v === null) continue;
+          const px = 3 + (i / Math.max(1, spec.data.length - 1)) * (w - 6);
+          // Rank 1 at top
+          const py = 3 + ((v - minRank) / spanR) * (h - 6);
+          if (prev) canvas.drawLine(prev.x, prev.y, px, py);
+          canvas.strokeCircle(px, py, 1.3);
+          prev = { x: px, y: py };
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Ranks #${minRank}..#${maxRank} · Series: ${spec.series.map((s) => s.label ?? s.id ?? "s").join(", ")}`
+      ].join("\n");
+    }
+
+    if (spec.kind === "barRace") {
+      const s0 = spec.series[0];
+      const valKey = s0?.key ?? "value";
+      const catField = spec.x?.field ?? "name";
+      const frameField = spec.frameField;
+      let activeRows = spec.data;
+      let frameName = "";
+      if (frameField) {
+        const frames = [...new Set(spec.data.map((r, i) => readX(r, frameField, i)))];
+        frameName = spec.activeFrame !== undefined ? String(spec.activeFrame) : (frames[frames.length - 1] ?? "");
+        const filtered = spec.data.filter((r, i) => readX(r, frameField, i) === frameName);
+        if (filtered.length > 0) activeRows = filtered;
+      }
+      const ranked = activeRows
+        .map((r, i) => ({ label: readX(r, catField, i), val: Math.max(0, readNum(r, valKey, i) ?? 0) }))
+        .sort((a, b) => b.val - a.val)
+        .slice(0, 10);
+      const maxV = Math.max(1e-9, ...ranked.map((r) => r.val));
+      const rowStep = h / Math.max(1, ranked.length);
+      const barH = Math.max(1.5, rowStep * 0.62);
+      ranked.forEach((it, idx) => {
+        const ym = (idx + 0.5) * rowStep;
+        const bw = Math.max(2, (it.val / maxV) * (w - 4));
+        canvas.fillRect(1, ym - barH / 2, 1 + bw, ym + barH / 2);
+      });
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Leader: ${ranked[0]?.label ?? "-"} (${formatValue(ranked[0]?.val ?? 0, "compact")})${frameName ? ` · Frame: ${frameName}` : ""}`
+      ].join("\n");
+    }
+
+    if (spec.kind === "pictorialBar") {
+      const s0 = spec.series[0];
+      const valKey = s0?.key ?? "value";
+      const vals = spec.data.map((r, i) => Math.max(0, readNum(r, valKey, i) ?? 0));
+      const maxV = Math.max(1e-9, ...vals);
+      const step = w / vals.length;
+      const variant = spec.pictorialVariant ?? "hill";
+      vals.forEach((v, idx) => {
+        const cx = (idx + 0.5) * step;
+        const topY = h - 1 - (v / maxV) * (h - 3);
+        const halfW = Math.max(2, step * 0.48);
+        if (variant === "hill") {
+          canvas.drawLine(cx - halfW, h - 1, cx, topY);
+          canvas.drawLine(cx, topY, cx + halfW, h - 1);
+        } else {
+          for (let py = h - 1; py >= topY; py -= 3) {
+            canvas.fillRect(cx - halfW * 0.55, py - 1, cx + halfW * 0.55, py);
+          }
+        }
+      });
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Pictorial (${variant}): ${vals.length} categories`
+      ].join("\n");
+    }
+
+    if (spec.kind === "effectScatter") {
+      const xField = spec.x?.field ?? "x";
+      const s0 = spec.series[0];
+      const yKey = s0?.key ?? "y";
+      const pts: { x: number; y: number }[] = [];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < spec.data.length; i++) {
+        const vx = readNum(spec.data[i]!, xField as SeriesEncoding<T>["key"], i) ?? i;
+        const vy = readNum(spec.data[i]!, yKey, i);
+        if (vy === null) continue;
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        pts.push({ x: vx, y: vy });
+      }
+      const sx = maxX - minX || 1;
+      const sy = maxY - minY || 1;
+      for (const p of pts) {
+        const px = 4 + ((p.x - minX) / sx) * (w - 8);
+        const py = h - 4 - ((p.y - minY) / sy) * (h - 8);
+        canvas.strokeCircle(px, py, 1.5);
+        canvas.strokeCircle(px, py, 3.8);
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Effect Scatter: ${pts.length} pulsing beacons`
+      ].join("\n");
+    }
+
+    if (spec.kind === "singleAxisScatter") {
+      const s0 = spec.series[0];
+      const valKey = s0?.key ?? "value";
+      const catKey = s0?.categoryKey;
+      const lanes: string[] = [];
+      if (catKey) {
+        for (let i = 0; i < spec.data.length; i++) {
+          const c = readX(spec.data[i]!, catKey, i);
+          if (!lanes.includes(c)) lanes.push(c);
+        }
+      }
+      if (lanes.length === 0) lanes.push("Axis");
+      const vals = spec.data.map((r, i) => Math.max(0, readNum(r, valKey, i) ?? 0));
+      const maxV = Math.max(1e-9, ...vals);
+      const laneStep = h / lanes.length;
+      lanes.forEach((_, li) => {
+        const ly = (li + 0.5) * laneStep;
+        canvas.drawLine(2, ly, w - 2, ly);
+      });
+      spec.data.forEach((r, i) => {
+        const li = catKey ? Math.max(0, lanes.indexOf(readX(r, catKey, i))) : 0;
+        const ly = (li + 0.5) * laneStep;
+        const px = 4 + (i / Math.max(1, spec.data.length - 1)) * (w - 8);
+        const rad = 1 + Math.sqrt(vals[i]! / maxV) * 4;
+        canvas.strokeCircle(px, ly, rad);
+      });
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    Single Axis Scatter: ${spec.data.length} samples`
+      ].join("\n");
+    }
+
+    if (spec.kind === "themeRiver") {
+      const rows = spec.data as readonly Record<string, unknown>[];
+      const xField = spec.x?.field ?? "date";
+      const sample = rows[0] ?? {};
+      let wideRows = rows;
+      let keys = spec.series.map((s, idx) => (typeof s.key === "string" ? s.key : (s.id ?? `s${idx}`)));
+      if ("theme" in sample && "value" in sample && keys.length <= 1) {
+        const themes: string[] = [];
+        const byX = new Map<string, Record<string, unknown>>();
+        for (const r of rows) {
+          const xk = String(r[xField] ?? "");
+          const tk = String(r.theme ?? "Theme");
+          if (!themes.includes(tk)) themes.push(tk);
+          const entry = byX.get(xk) ?? { [xField]: xk };
+          entry[tk] = Number(r.value ?? 0);
+          byX.set(xk, entry);
+        }
+        wideRows = [...byX.values()];
+        keys = themes;
+      }
+      const layers = computeStreamgraphStacks(wideRows, keys);
+      let minS = Infinity;
+      let maxS = -Infinity;
+      for (const l of layers) {
+        for (const p of l.points) {
+          if (p.y0 < minS) minS = p.y0;
+          if (p.y1 > maxS) maxS = p.y1;
+        }
+      }
+      const spanS = maxS - minS || 1;
+      const nPts = wideRows.length;
+      for (const l of layers) {
+        for (let i = 0; i < nPts - 1; i++) {
+          const p0 = l.points[i]!;
+          const p1 = l.points[i + 1]!;
+          const x0 = (i / Math.max(1, nPts - 1)) * w;
+          const x1 = ((i + 1) / Math.max(1, nPts - 1)) * w;
+          canvas.drawLine(x0, h - ((p0.y1 - minS) / spanS) * h, x1, h - ((p1.y1 - minS) / spanS) * h);
+          canvas.drawLine(x0, h - ((p0.y0 - minS) / spanS) * h, x1, h - ((p1.y0 - minS) / spanS) * h);
+        }
+      }
+      const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+      return [
+        header,
+        `    ┌${"─".repeat(cols)}┐`,
+        ...plotLines,
+        `    └${"─".repeat(cols)}┘`,
+        `    ThemeRiver: ${keys.join(", ")}`
+      ].join("\n");
+    }
+
+    // cyclePlot
+    const cycleField = spec.x?.field ?? "month";
+    const s0 = spec.series[0];
+    const valKey = s0?.key ?? "value";
+    const cycles: string[] = [];
+    const byCycle = new Map<string, number[]>();
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (let i = 0; i < spec.data.length; i++) {
+      const ck = readX(spec.data[i]!, cycleField, i);
+      const v = readNum(spec.data[i]!, valKey, i);
+      if (v === null) continue;
+      if (!cycles.includes(ck)) cycles.push(ck);
+      const arr = byCycle.get(ck) ?? [];
+      arr.push(v);
+      byCycle.set(ck, arr);
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const spanV = maxV - minV || 1;
+    const paneW = w / Math.max(1, cycles.length);
+    cycles.forEach((ck, ci) => {
+      const vals = byCycle.get(ck) ?? [];
+      if (vals.length === 0) return;
+      const x0 = ci * paneW + 1;
+      const x1 = (ci + 1) * paneW - 1;
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const yMean = h - 2 - ((mean - minV) / spanV) * (h - 4);
+      canvas.drawLine(x0, yMean, x1, yMean);
+      for (let j = 0; j < vals.length - 1; j++) {
+        const px0 = x0 + (j / Math.max(1, vals.length - 1)) * Math.max(1, x1 - x0);
+        const px1 = x0 + ((j + 1) / Math.max(1, vals.length - 1)) * Math.max(1, x1 - x0);
+        const py0 = h - 2 - ((vals[j]! - minV) / spanV) * (h - 4);
+        const py1 = h - 2 - ((vals[j + 1]! - minV) / spanV) * (h - 4);
+        canvas.drawLine(px0, py0, px1, py1);
+      }
+    });
+    const plotLines = canvas.toLines().map((l) => `    │${l}│`);
+    return [
+      header,
+      `    ┌${"─".repeat(cols)}┐`,
+      ...plotLines,
+      `    └${"─".repeat(cols)}┘`,
+      `    Cycle Plot: ${cycles.length} cycles (${cycles.slice(0, 6).join(" · ")})`
     ].join("\n");
   }
 
